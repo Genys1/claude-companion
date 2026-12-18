@@ -396,7 +396,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		followUp = true;
 		send(mc, "(Price check, not typed by the player.) The auction house is open, searched for \"" + item + "\". Using the listings in the open menu, tell the player "
 				+ "the cheapest price and the usual price for ONE " + item + " (divide stack prices by the amount), in 1 to 3 sentences. "
-				+ (config.webAccess ? "Also look up on the web what " + item + " is worth on DonutSMP (value lists, wiki, Reddit) and say whether the AH price is cheap or expensive compared with that. " : "")
+				+ (config.webAccess ? "Also look up on donut.build or donut.coflnet.com what " + item + " sells for on DonutSMP and say whether the AH price is cheap or expensive compared with that. " : "")
 				+ "Save the prices with [[REMEMBER:]]. Don't use AH, ORDERS, PRICE or COMMAND tags.", false);
 	}
 
@@ -469,7 +469,8 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		StringBuilder prompt = new StringBuilder(RULES);
 		if (config.webAccess) {
 			prompt.append("[Web access is on]\nYou may use WebSearch and WebFetch when the answer needs current information: prices ")
-					.append("(search DonutSMP value lists, the wiki and Reddit for what items are worth, and compare with prices in your notebook), ")
+					.append("(for in-game prices use the DonutSMP auction trackers donut.build/items/<item_id> and donut.coflnet.com first; ")
+					.append("ignore sites that sell items for real money like eldorado.gg, ebay, kinguin, odealo, gameboost: those are dollar prices, not in-game money, and real-money trading is against server rules), ")
 					.append("DonutSMP wiki pages, commands, updates. Only look things up when it helps; say in a few words where the information came from ")
 					.append("(for example \"the DonutSMP wiki says\"), no links or source lists, and keep the reply short.\n\n");
 		}
