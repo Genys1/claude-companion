@@ -78,13 +78,14 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private long lastDeathTip;
 
 	/** Tags Claude can put in a reply; the mod acts on them and hides them. */
-	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS|WAYPOINT_ADD|WAYPOINT_EDIT|WAYPOINT_DELETE|COMMAND)\\s*:\\s*(.*?)\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS|WAYPOINT_ADD|WAYPOINT_EDIT|WAYPOINT_DELETE|COMMAND|PRICE)\\s*:\\s*(.*?)\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 	private static final String RULES = """
 			[How to reply]
 			Plain text, 1 to 3 short sentences: it's shown in chat and read aloud. You may add these tags; the mod acts on them and hides them:
 			[[REMEMBER: note]] adds a line to your notebook. Save useful prices you see (item, price, where: auction house, orders, chat), trades the player makes, and anything they ask you to remember. Keep notes short, don't write the date (it's added for you) and don't repeat notes already in the notebook.
 			[[FORGET: words]] deletes notebook lines containing those words, when something is outdated or the player asks.
 			[[AH: item]] opens the auction house searched for an item. [[ORDERS: item]] opens buy orders for an item. Use one of these only when the player asks to open, check or search the auction house, orders or prices of an item. At most one per reply, with a short plain item name like "diamond sword".
+			[[PRICE: item]] checks prices: the mod opens the auction house for that item, waits for it to load and asks you again with every listing, so you can give the real price. Use it when the player asks what something is worth, sells for or costs, unless they're already looking at the auction house for it. Don't also use [[AH:]] in that reply; just say you're checking.
 			[[WAYPOINT_ADD: name | x y z | color]] saves a waypoint that highlights that block. For "here" or "this spot" use the block under the player (their y minus 1); for "this block", "that spawner" and so on use the block they're looking at. Color is optional: red, orange, yellow, green, aqua, blue, purple, pink, white.
 			[[WAYPOINT_EDIT: name | new name | x y z | color]] changes a waypoint; write - for parts that stay the same.
 			[[WAYPOINT_DELETE: name]] deletes a waypoint. Only add, edit or delete waypoints when the player asks.
@@ -92,6 +93,13 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			Answer what the player asked; don't bring up other things unless they matter right now. Help the player make money and win PvP fights with advice when asked. Never suggest cheats, macros, dupes, alts for exploits or anything against server rules.
 
 			""";
+
+	/** Price check: the item whose auction house page we're waiting for, and how long we still wait. */
+	private String priceItem;
+	private int priceWaitTicks;
+	private int priceLoadTicks;
+	/** True while Claude answers a price check: no tags that open menus or run commands, so it can't loop. */
+	private boolean followUp;
 
 	/** A question waiting a few ticks so the chat screen has closed before the screenshot. */
 	private String pendingQuestion;
@@ -162,6 +170,8 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		return new ClaudeSettingsScreen(parent, config, voice, memory, () -> {
 			bridge.cancel();
 			pendingQuestion = null;
+			priceItem = null;
+			followUp = false;
 			companion.setThinking(false);
 		});
 	}
@@ -271,6 +281,9 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 				.then(ClientCommands.literal("stop").executes(c -> {
 					voice.stopSpeaking();
 					bridge.cancel();
+					priceItem = null;
+					followUp = false;
+					companion.setThinking(false);
 					c.getSource().sendFeedback(say("Stopped."));
 					return 1;
 				}))
@@ -338,6 +351,8 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			}
 		}
 
+		if (priceItem != null) tickPriceCheck(mc);
+
 		if (pendingQuestion != null && --pendingTicks <= 0) {
 			String q = pendingQuestion;
 			pendingQuestion = null;
@@ -359,6 +374,30 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			}
 			deathSnapshot = null;
 		}
+	}
+
+	/** Waits for the auction house page to open and fill, then asks Claude to read the prices. */
+	private void tickPriceCheck(Minecraft mc) {
+		boolean open = mc.gui.screen() instanceof AbstractContainerScreen<?> && GameContext.describeMenu(mc) != null;
+		if (!open) {
+			if (priceLoadTicks > 0 || --priceWaitTicks <= 0) {
+				// It never opened, or the player closed it before it loaded.
+				companion.setThinking(false);
+				chat(mc, say(priceLoadTicks > 0 ? "Price check cancelled: the auction house was closed."
+						: "The auction house didn't open, so I couldn't check prices for " + priceItem + "."));
+				priceItem = null;
+			}
+			return;
+		}
+		if (++priceLoadTicks < 15) return; // let the listings arrive
+		String item = priceItem;
+		priceItem = null;
+		if (bridge.isBusy()) return;
+		followUp = true;
+		send(mc, "(Price check, not typed by the player.) The auction house is open, searched for \"" + item + "\". Using the listings in the open menu, tell the player "
+				+ "the cheapest price and the usual price for ONE " + item + " (divide stack prices by the amount), in 1 to 3 sentences. "
+				+ (config.webAccess ? "Also look up on the web what " + item + " is worth on DonutSMP (value lists, wiki, Reddit) and say whether the AH price is cheap or expensive compared with that. " : "")
+				+ "Save the prices with [[REMEMBER:]]. Don't use AH, ORDERS, PRICE or COMMAND tags.", false);
 	}
 
 	private boolean recording;
@@ -413,7 +452,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			chat(mc, say("Type something after @claude, like  @claude what should I build?"));
 			return;
 		}
-		if (bridge.isBusy() || pendingQuestion != null) {
+		if (bridge.isBusy() || pendingQuestion != null || priceItem != null) {
 			chat(mc, error("I'm still thinking about your last message. Use /claude stop to cancel it."));
 			return;
 		}
@@ -429,7 +468,8 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		if (!deathTip) mc.gui.hud.setOverlayMessage(say("Claude is thinking..."), false);
 		StringBuilder prompt = new StringBuilder(RULES);
 		if (config.webAccess) {
-			prompt.append("[Web access is on]\nYou may use WebSearch and WebFetch when the answer needs current information: prices, ")
+			prompt.append("[Web access is on]\nYou may use WebSearch and WebFetch when the answer needs current information: prices ")
+					.append("(search DonutSMP value lists, the wiki and Reddit for what items are worth, and compare with prices in your notebook), ")
 					.append("DonutSMP wiki pages, commands, updates. Only look things up when it helps; say in a few words where the information came from ")
 					.append("(for example \"the DonutSMP wiki says\"), no links or source lists, and keep the reply short.\n\n");
 		}
@@ -492,12 +532,15 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		bridge.ask(prompt.toString(), raw -> mc.execute(() -> {
 			companion.setThinking(false);
 			mc.gui.hud.setOverlayMessage(Component.empty(), false);
-			String reply = handleTags(mc, raw, !deathTip);
+			boolean noActions = deathTip || followUp;
+			followUp = false;
+			String reply = handleTags(mc, raw, !noActions);
 			if (reply.isBlank()) return;
 			chat(mc, Component.literal(deathTip ? "[Claude tip] " : "[Claude] ").withStyle(ChatFormatting.AQUA)
 					.append(Component.literal(reply).withStyle(ChatFormatting.WHITE)));
 			if (config.voiceReplies) voice.speak(reply);
 		}), err -> mc.execute(() -> {
+			followUp = false;
 			companion.setThinking(false);
 			mc.gui.hud.setOverlayMessage(Component.empty(), false);
 			chat(mc, error(err));
@@ -523,6 +566,15 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 						opened = openMarket(mc, kind.equals("AH") ? config.ahCommand : config.ordersCommand, value);
 					}
 				}
+				case "PRICE" -> {
+					if (allowCommands && !opened && config.menuCommands && openMarket(mc, config.ahCommand, value)) {
+						opened = true;
+						priceItem = value.replaceAll("[^A-Za-z0-9 _'\\-]", "").strip();
+						priceWaitTicks = 100;
+						priceLoadTicks = 0;
+						companion.setThinking(true);
+					}
+				}
 				case "WAYPOINT_ADD", "WAYPOINT_EDIT", "WAYPOINT_DELETE" -> chat(mc, say(waypointTag(mc, kind, value)));
 				case "COMMAND" -> {
 					if (allowCommands && config.suggestCommands) offerCommand(mc, value);
@@ -535,7 +587,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		// Web answers often end with a "Sources:" list of links: fine on a page, bad in chat and read aloud.
 		text = text.replaceAll("(?is)\\n\\s*\\**sources?\\**:.*$", "");
 		text = text.replaceAll("\\[([^\\]]+)\\]\\((https?://[^)]+)\\)", "$1"); // [name](link) -> name
-		text = text.replace("`", "");
+		text = text.replace("`", "").replace("**", "").replace("__", "");
 		return text.replaceAll("[ \\t]{2,}", " ").strip();
 	}
 

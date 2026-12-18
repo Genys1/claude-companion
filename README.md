@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.7.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.7.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.8.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.8.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.7.0.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.8.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -57,6 +57,17 @@ Claude only ever advises, except opening the AH or orders when you ask. It never
 - **Or use commands:** `/claude waypoint add <name>` marks the block you're looking at (or the one you're standing on), plus `/claude waypoint delete|hide|show <name>` and `/claude waypoints` to list them.
 - Each waypoint **highlights its block** with a coloured outline and a label with its name and distance, visible through walls. When it's too far to draw, the label floats in its direction.
 - Waypoints are saved per server and per singleplayer world, in `claude-companion/waypoints/`. Turn the highlights off with **Waypoints** in settings.
+
+## Price checks
+
+Ask "how much is an elytra worth?" and Claude:
+
+1. Opens `/ah elytra`, waits for it to load and reads every listing
+2. Tells you the cheapest price and the usual price for one item (stack prices are divided)
+3. If **Web access** is on in settings, it also looks up what the item is worth on DonutSMP (value lists, wiki, Reddit) and tells you if the AH price is cheap or expensive
+4. Saves the prices in its notebook, so next time it knows
+
+Price checks only read. They never buy or sell anything. Close the AH or type `/claude stop` to cancel.
 
 ## What Claude can see
 
