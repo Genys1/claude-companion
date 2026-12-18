@@ -28,7 +28,9 @@ import net.minecraft.world.phys.HitResult;
 
 /** Turns what the client already knows into a short text description for Claude. */
 public final class GameContext {
-	private static final int CHAT_LINES = 8;
+	private static final int CHAT_LINES = 20;
+	/** What was in the ender chest the last time it was opened (null if never this session). */
+	private static volatile String enderChest;
 	private final Deque<String> recentChat = new ArrayDeque<>();
 
 	public synchronized void addChatLine(String line) {
@@ -105,6 +107,18 @@ public final class GameContext {
 			b.append("  ").append(slot.getName()).append(": ").append(detailed(mc, p.getItemBySlot(slot))).append('\n');
 		}
 
+		if (!p.getActiveEffects().isEmpty()) {
+			b.append("Effects: ");
+			int n = 0;
+			for (var e : p.getActiveEffects()) {
+				if (n++ > 0) b.append(", ");
+				b.append(e.getEffect().value().getDisplayName().getString());
+				if (e.getAmplifier() > 0) b.append(' ').append(e.getAmplifier() + 1);
+				b.append(e.isInfiniteDuration() ? " (infinite)" : " (" + (e.getDuration() / 20) + "s left)");
+			}
+			b.append('\n');
+		}
+
 		Inventory inv = p.getInventory();
 		b.append("Hotbar: ");
 		for (int i = 0; i < 9; i++) {
@@ -117,6 +131,12 @@ public final class GameContext {
 			ItemStack s = inv.getItem(i);
 			if (!s.isEmpty()) counts.merge(s.getHoverName().getString(), s.getCount(), Integer::sum);
 		}
+		List<String> special = new ArrayList<>();
+		for (int i = 0; i < inv.getContainerSize() && special.size() < 25; i++) {
+			ItemStack s = inv.getItem(i);
+			if (!s.isEmpty() && (s.isEnchanted() || s.isDamageableItem())) special.add(detailed(mc, s));
+		}
+		if (!special.isEmpty()) b.append("Tools, weapons and enchanted items in inventory: ").append(String.join(" | ", special)).append('\n');
 		b.append("Inventory: ");
 		if (counts.isEmpty()) {
 			b.append("empty");
@@ -179,6 +199,65 @@ public final class GameContext {
 		return out;
 	}
 
+	/** The scoreboard sidebar (DonutSMP shows money, shards, kills there), or null. */
+	public static String describeSidebar(Minecraft mc) {
+		if (mc.level == null) return null;
+		var board = mc.level.getScoreboard();
+		var objective = board.getDisplayObjective(net.minecraft.world.scores.DisplaySlot.SIDEBAR);
+		if (objective == null) return null;
+		StringBuilder b = new StringBuilder(objective.getDisplayName().getString()).append('\n');
+		List<net.minecraft.world.scores.PlayerScoreEntry> entries = new ArrayList<>(board.listPlayerScores(objective));
+		entries.removeIf(net.minecraft.world.scores.PlayerScoreEntry::isHidden);
+		entries.sort(Comparator.comparingInt(net.minecraft.world.scores.PlayerScoreEntry::value).reversed());
+		int n = 0;
+		for (var e : entries) {
+			if (n++ >= 15) break;
+			var team = board.getPlayersTeam(e.owner());
+			String line = net.minecraft.world.scores.PlayerTeam.formatNameForTeam(team, e.ownerName()).getString().strip();
+			if (!line.isEmpty()) b.append("  ").append(line).append('\n');
+		}
+		return b.toString();
+	}
+
+	/** Mods the player has installed (not libraries or Fabric API parts). */
+	public static String describeMods() {
+		List<String> names = new ArrayList<>();
+		for (var mod : net.fabricmc.loader.api.FabricLoader.getInstance().getAllMods()) {
+			String id = mod.getMetadata().getId();
+			if (mod.getContainingMod().isPresent() || id.equals("java") || id.equals("minecraft") || id.equals("fabricloader")
+					|| id.startsWith("fabric-") || id.equals("mixinextras")) continue;
+			names.add(mod.getMetadata().getName());
+		}
+		names.sort(String.CASE_INSENSITIVE_ORDER);
+		return names.isEmpty() ? "none" : String.join(", ", names);
+	}
+
+	/** Names of the commands this server lets the player use. */
+	@SuppressWarnings("unchecked")
+	public static String describeCommands(Minecraft mc) {
+		if (mc.getConnection() == null) return null;
+		try {
+			Object box = mc.getConnection().commandSuggestions();
+			java.lang.reflect.Field f = net.minecraft.commands.CommandBox.class.getDeclaredField("dispatcher");
+			f.setAccessible(true);
+			var dispatcher = (com.mojang.brigadier.CommandDispatcher<Object>) f.get(box);
+			List<String> names = new ArrayList<>();
+			for (var node : dispatcher.getRoot().getChildren()) {
+				String name = node.getName();
+				if (!name.contains(":")) names.add(name); // skip "plugin:command" duplicates
+			}
+			names.sort(null);
+			if (names.size() > 200) names = names.subList(0, 200);
+			return String.join(" ", names);
+		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	public static String enderChest() {
+		return enderChest;
+	}
+
 	/** The open menu (auction house, shop, chest...) as text, or null if none is open. */
 	public static String describeMenu(Minecraft mc) {
 		if (!(mc.gui.screen() instanceof AbstractContainerScreen<?> screen) || mc.player == null) return null;
@@ -201,6 +280,7 @@ public final class GameContext {
 			listed++;
 		}
 		if (listed == 0) b.append("  (empty)\n");
+		if (screen.getTitle().getString().toLowerCase(java.util.Locale.ROOT).contains("ender chest")) enderChest = b.toString();
 		return b.toString();
 	}
 

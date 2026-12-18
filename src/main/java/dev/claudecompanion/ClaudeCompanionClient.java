@@ -61,6 +61,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	private KeyMapping talkKey;
 	private KeyMapping companionKey;
+	private KeyMapping confirmKey;
+	/** A command Claude suggested, waiting for the player's yes. */
+	private String pendingCommand;
+	private long pendingCommandUntil;
 
 	private boolean openSettingsNextTick;
 	private Memory memory;
@@ -74,7 +78,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private long lastDeathTip;
 
 	/** Tags Claude can put in a reply; the mod acts on them and hides them. */
-	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS|WAYPOINT_ADD|WAYPOINT_EDIT|WAYPOINT_DELETE)\\s*:\\s*(.*?)\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS|WAYPOINT_ADD|WAYPOINT_EDIT|WAYPOINT_DELETE|COMMAND)\\s*:\\s*(.*?)\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 	private static final String RULES = """
 			[How to reply]
 			Plain text, 1 to 3 short sentences: it's shown in chat and read aloud. You may add these tags; the mod acts on them and hides them:
@@ -84,6 +88,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			[[WAYPOINT_ADD: name | x y z | color]] saves a waypoint that highlights that block. For "here" or "this spot" use the block under the player (their y minus 1); for "this block", "that spawner" and so on use the block they're looking at. Color is optional: red, orange, yellow, green, aqua, blue, purple, pink, white.
 			[[WAYPOINT_EDIT: name | new name | x y z | color]] changes a waypoint; write - for parts that stay the same.
 			[[WAYPOINT_DELETE: name]] deletes a waypoint. Only add, edit or delete waypoints when the player asks.
+			[[COMMAND: command]] suggests one server command (without the slash), like "home base" or "sell all". It only runs if the player confirms it, so use it when they ask you to do something a command can do. Use a command from the server's command list. Never suggest commands that give away money or items unless the player clearly asked for exactly that.
 			Answer what the player asked; don't bring up other things unless they matter right now. Help the player make money and win PvP fights with advice when asked. Never suggest cheats, macros, dupes, alts for exploits or anything against server rules.
 
 			""";
@@ -114,6 +119,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(MOD_ID, "main"));
 		talkKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.claude-companion.talk", InputConstants.KEY_B, category));
 		companionKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.claude-companion.companion", InputConstants.KEY_J, category));
+		confirmKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.claude-companion.confirm", InputConstants.KEY_Y, category));
 
 		// "@claude ..." in chat goes to Claude and is never sent to the server.
 		ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
@@ -221,6 +227,15 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					ask("Rate my PvP kit: armor, enchantments, weapon, totems, pearls, food and potions. What's the single most important upgrade?");
 					return 1;
 				}))
+				.then(ClientCommands.literal("yes").executes(c -> {
+					runPendingCommand(Minecraft.getInstance());
+					return 1;
+				}))
+				.then(ClientCommands.literal("no").executes(c -> {
+					pendingCommand = null;
+					c.getSource().sendFeedback(say("Cancelled."));
+					return 1;
+				}))
 				.then(ClientCommands.literal("waypoints").executes(c -> {
 					Minecraft mc = Minecraft.getInstance();
 					String list = waypoints.describe(mc);
@@ -295,6 +310,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			mc.gui.setScreen(settingsScreen(null));
 		}
 
+		while (confirmKey.consumeClick()) {
+			if (pendingCommand != null) runPendingCommand(mc);
+		}
+		if (pendingCommand != null && System.currentTimeMillis() > pendingCommandUntil) pendingCommand = null;
 		while (companionKey.consumeClick()) {
 			config.showCompanion = !config.showCompanion;
 			config.save();
@@ -421,6 +440,14 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		} else {
 			prompt.append("[Game info]\n").append(GameContext.describe(mc)).append('\n');
 			prompt.append("[Waypoints on this server]\n").append(waypoints.describe(mc)).append('\n');
+			String sidebar = GameContext.describeSidebar(mc);
+			if (sidebar != null) prompt.append("[Scoreboard sidebar]\n").append(sidebar).append('\n');
+			if (GameContext.enderChest() != null && GameContext.describeMenu(mc) == null) {
+				prompt.append("[Ender chest, as last seen]\n").append(GameContext.enderChest()).append('\n');
+			}
+			prompt.append("[Installed mods]\n").append(GameContext.describeMods()).append("\n\n");
+			String commands = config.suggestCommands ? GameContext.describeCommands(mc) : null;
+			if (commands != null) prompt.append("[Commands this server allows]\n").append(commands).append("\n\n");
 			String menu = GameContext.describeMenu(mc);
 			if (menu != null) prompt.append("[Open menu: what the player is looking at]\n").append(menu).append('\n');
 		}
@@ -497,6 +524,9 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					}
 				}
 				case "WAYPOINT_ADD", "WAYPOINT_EDIT", "WAYPOINT_DELETE" -> chat(mc, say(waypointTag(mc, kind, value)));
+				case "COMMAND" -> {
+					if (allowCommands && config.suggestCommands) offerCommand(mc, value);
+				}
 				default -> { }
 			}
 		}
@@ -507,6 +537,32 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		text = text.replaceAll("\\[([^\\]]+)\\]\\((https?://[^)]+)\\)", "$1"); // [name](link) -> name
 		text = text.replace("`", "");
 		return text.replaceAll("[ \\t]{2,}", " ").strip();
+	}
+
+	/** Shows Claude's suggested command with Run / Cancel; nothing is sent until you confirm. */
+	private void offerCommand(Minecraft mc, String command) {
+		String cmd = command.replaceAll("[\\r\\n]", " ").strip();
+		if (cmd.startsWith("/")) cmd = cmd.substring(1);
+		if (cmd.isEmpty() || cmd.length() > 100) return;
+		pendingCommand = cmd;
+		pendingCommandUntil = System.currentTimeMillis() + 30_000;
+		String key = confirmKey.getTranslatedKeyMessage().getString();
+		MutableComponent run = Component.literal("[Run]").withStyle(s -> s.withColor(ChatFormatting.GREEN).withBold(true)
+				.withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/claude yes"))
+				.withHoverEvent(new net.minecraft.network.chat.HoverEvent.ShowText(Component.literal("Run /" + pendingCommand))));
+		MutableComponent cancel = Component.literal("[Cancel]").withStyle(s -> s.withColor(ChatFormatting.RED)
+				.withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/claude no")));
+		chat(mc, say("Run ").append(Component.literal("/" + cmd).withStyle(ChatFormatting.YELLOW))
+				.append(Component.literal("? Press " + key + " or ").withStyle(ChatFormatting.GRAY))
+				.append(run).append(Component.literal(" ")).append(cancel));
+	}
+
+	private void runPendingCommand(Minecraft mc) {
+		String cmd = pendingCommand;
+		pendingCommand = null;
+		if (cmd == null || mc.getConnection() == null) return;
+		chat(mc, say("Running /" + cmd));
+		mc.getConnection().sendCommand(cmd);
 	}
 
 	/** Carries out a waypoint tag from Claude and returns what happened. */

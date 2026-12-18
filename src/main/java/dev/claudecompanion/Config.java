@@ -42,6 +42,8 @@ public final class Config {
 	public String ahCommand = "ah {item}";
 	/** Command for buy orders; {item} is replaced with the item. No leading slash. */
 	public String ordersCommand = "orders {item}";
+	/** Claude may suggest server commands; each one runs only after you confirm it. */
+	public boolean suggestCommands = true;
 	/** Show waypoint highlights in the world. */
 	public boolean showWaypoints = true;
 	/** Claude may search the web and read web pages (slower answers). */
@@ -76,6 +78,7 @@ public final class Config {
 			c.deathTips = bool(p, "deathTips", c.deathTips);
 			c.webAccess = bool(p, "webAccess", c.webAccess);
 			c.showWaypoints = bool(p, "showWaypoints", c.showWaypoints);
+			c.suggestCommands = bool(p, "suggestCommands", c.suggestCommands);
 			c.menuCommands = bool(p, "menuCommands", c.menuCommands);
 			c.ahCommand = p.getProperty("ahCommand", c.ahCommand).trim();
 			c.ordersCommand = p.getProperty("ordersCommand", c.ordersCommand).trim();
@@ -107,6 +110,7 @@ public final class Config {
 		p.setProperty("deathTips", Boolean.toString(deathTips));
 		p.setProperty("webAccess", Boolean.toString(webAccess));
 		p.setProperty("showWaypoints", Boolean.toString(showWaypoints));
+		p.setProperty("suggestCommands", Boolean.toString(suggestCommands));
 		p.setProperty("menuCommands", Boolean.toString(menuCommands));
 		p.setProperty("ahCommand", ahCommand);
 		p.setProperty("ordersCommand", ordersCommand);

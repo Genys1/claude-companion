@@ -1,5 +1,6 @@
 {
 	"key.category.claude-companion.main": "Claude Companion",
 	"key.claude-companion.talk": "Talk to Claude (voice)",
-	"key.claude-companion.companion": "Show/hide Claude companion"
+	"key.claude-companion.companion": "Show/hide Claude companion",
+	"key.claude-companion.confirm": "Run Claude's suggested command"
 }

@@ -49,7 +49,7 @@ public final class ClaudeSettingsScreen extends Screen {
 		int left = width / 2 - w - gap / 2;
 		int right = width / 2 + gap / 2;
 		int y = topY();
-		int row = 22;
+		int row = 21;
 
 		// Left column: voice.
 		addRenderableWidget(CycleButton.onOffBuilder(config.voiceReplies)
@@ -169,8 +169,13 @@ public final class ClaudeSettingsScreen extends Screen {
 					config.showWaypoints = v;
 					config.save();
 				})).setTooltip(Tooltip.create(Component.literal("Show waypoint highlights in the world. Ask Claude to add, change or delete waypoints, or use /claude waypoint add <name>.")));
+		addRenderableWidget(CycleButton.onOffBuilder(config.suggestCommands)
+				.create(right, y + row * 8, w, 20, Component.literal("Commands"), (b, v) -> {
+					config.suggestCommands = v;
+					config.save();
+				})).setTooltip(Tooltip.create(Component.literal("Claude can suggest server commands (like /home or /sell). Each one only runs after you press Y or click Run.")));
 		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
-				.bounds(right, y + row * 8, w, 20).build());
+				.bounds(width / 2 - 100, y + row * 9 + 4, 200, 20).build());
 	}
 
 	private void openPersonality() {
@@ -193,7 +198,7 @@ public final class ClaudeSettingsScreen extends Screen {
 	}
 
 	private int topY() {
-		return Math.max(24, height / 2 - 108);
+		return Math.max(20, height / 2 - 112);
 	}
 
 	@Override
