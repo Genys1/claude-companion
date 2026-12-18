@@ -1,0 +1,190 @@
+package dev.claudecompanion;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+/** Claude's settings, opened from the button in the pause menu. */
+public final class ClaudeSettingsScreen extends Screen {
+	private static final String DEFAULT_VOICE = "";
+	/** Installed Windows voices, looked up once per game launch. */
+	private static List<String> voices;
+	private static boolean lookingUpVoices;
+
+	private final Screen parent;
+	private final Config config;
+	private final Voice voice;
+	private final Runnable onStop;
+
+	public ClaudeSettingsScreen(Screen parent, Config config, Voice voice, Runnable onStop) {
+		super(Component.literal("Claude settings"));
+		this.parent = parent;
+		this.config = config;
+		this.voice = voice;
+		this.onStop = onStop;
+	}
+
+	@Override
+	protected void init() {
+		if (voices == null && !lookingUpVoices) {
+			lookingUpVoices = true;
+			Voice.listVoices(found -> minecraft.execute(() -> {
+				voices = found;
+				lookingUpVoices = false;
+				if (minecraft.gui.screen() == this) rebuildWidgets();
+			}));
+		}
+
+		int w = 150;
+		int gap = 10;
+		int left = width / 2 - w - gap / 2;
+		int right = width / 2 + gap / 2;
+		int y = Math.max(32, height / 2 - 80);
+		int row = 24;
+
+		// Left column: voice.
+		addRenderableWidget(CycleButton.onOffBuilder(config.voiceReplies)
+				.create(left, y, w, 20, Component.literal("Voice replies"), (b, v) -> {
+					config.voiceReplies = v;
+					if (!v) voice.stopSpeaking();
+					config.save();
+				}));
+		addRenderableWidget(new Slider(left, y + row, w, "Voice volume", config.voiceVolume / 100.0) {
+			@Override
+			String valueText() {
+				return Math.round(value * 100) + "%";
+			}
+
+			@Override
+			void apply() {
+				config.voiceVolume = (int) Math.round(value * 100);
+			}
+		});
+		addRenderableWidget(new Slider(left, y + row * 2, w, "Voice speed", (config.voiceRate + 10) / 20.0) {
+			@Override
+			String valueText() {
+				int r = rate();
+				return r == 0 ? "normal" : (r > 0 ? "+" : "") + r;
+			}
+
+			@Override
+			void apply() {
+				config.voiceRate = rate();
+			}
+
+			private int rate() {
+				return (int) Math.round(value * 20) - 10;
+			}
+		});
+
+		List<String> choices = new ArrayList<>();
+		choices.add(DEFAULT_VOICE);
+		if (voices != null) choices.addAll(voices);
+		if (!choices.contains(config.voiceName)) choices.add(config.voiceName);
+		CycleButton<String> voicePicker = addRenderableWidget(CycleButton.<String>builder(ClaudeSettingsScreen::voiceLabel, config.voiceName)
+				.withValues(choices)
+				.create(left, y + row * 3, w, 20, Component.literal("Voice"), (b, v) -> {
+					config.voiceName = v;
+					config.save();
+				}));
+		if (voices == null) voicePicker.setTooltip(Tooltip.create(Component.literal("Looking up the voices installed on your PC...")));
+
+		addRenderableWidget(Button.builder(Component.literal("Test voice"), b -> {
+			config.save();
+			voice.speak("Hi! This is how I sound. Ask me anything by typing at Claude in chat.");
+		}).bounds(left, y + row * 4, w, 20).build());
+
+		// Right column: what Claude sees, the companion, and the rest.
+		addRenderableWidget(CycleButton.onOffBuilder(config.sendScreenshot)
+				.create(right, y, w, 20, Component.literal("Send screenshot"), (b, v) -> {
+					config.sendScreenshot = v;
+					config.save();
+				})).setTooltip(Tooltip.create(Component.literal("Claude sees a picture of your screen with each question.")));
+		addRenderableWidget(CycleButton.onOffBuilder(config.sendRecentChat)
+				.create(right, y + row, w, 20, Component.literal("Send chat"), (b, v) -> {
+					config.sendRecentChat = v;
+					config.save();
+				})).setTooltip(Tooltip.create(Component.literal("Claude sees the last few chat lines with each question.")));
+		addRenderableWidget(CycleButton.onOffBuilder(config.showCompanion)
+				.create(right, y + row * 2, w, 20, Component.literal("Companion"), (b, v) -> {
+					config.showCompanion = v;
+					config.save();
+				})).setTooltip(Tooltip.create(Component.literal("The floating Claude next to you. Only you can see it.")));
+		addRenderableWidget(Button.builder(Component.literal("Edit personality"), b -> openPersonality())
+				.bounds(right, y + row * 3, w, 20)
+				.tooltip(Component.literal("Opens CLAUDE.md, where you can change how Claude talks."))
+				.build());
+		addRenderableWidget(Button.builder(Component.literal("Stop talking"), b -> {
+			voice.stopSpeaking();
+			onStop.run();
+		}).bounds(right, y + row * 4, w, 20).build());
+
+		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
+				.bounds(width / 2 - 100, y + row * 5 + 12, 200, 20).build());
+	}
+
+	private static Component voiceLabel(String name) {
+		if (name == null || name.isEmpty()) return Component.literal("Default");
+		String n = name.replaceFirst("^Microsoft ", "").replaceFirst(" Desktop$", "");
+		return Component.literal(n);
+	}
+
+	private void openPersonality() {
+		var file = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("claude-companion").resolve("CLAUDE.md");
+		ClaudeBridge.writeDefaultInstructions(file.getParent());
+		try {
+			String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+			if (os.contains("win")) new ProcessBuilder("notepad.exe", file.toString()).start();
+			else if (os.contains("mac")) new ProcessBuilder("open", "-t", file.toString()).start();
+			else new ProcessBuilder("xdg-open", file.toString()).start();
+		} catch (Exception e) {
+			ClaudeCompanionClient.LOG.warn("Could not open {}", file, e);
+		}
+	}
+
+	@Override
+	public void extractRenderState(GuiGraphicsExtractor g) {
+		super.extractRenderState(g);
+		g.centeredText(font, title, width / 2, Math.max(32, height / 2 - 80) - 18, 0xFFFFFFFF);
+	}
+
+	@Override
+	public void onClose() {
+		config.save();
+		minecraft.gui.setScreen(parent);
+	}
+
+	/** A 0..1 slider that saves when you let go. */
+	private abstract class Slider extends AbstractSliderButton {
+		private final String label;
+
+		Slider(int x, int y, int w, String label, double value) {
+			super(x, y, w, 20, Component.empty(), Math.max(0, Math.min(1, value)));
+			this.label = label;
+			updateMessage();
+		}
+
+		abstract String valueText();
+
+		abstract void apply();
+
+		@Override
+		protected void updateMessage() {
+			setMessage(Component.literal(label + ": " + valueText()));
+		}
+
+		@Override
+		protected void applyValue() {
+			apply();
+			config.save();
+		}
+	}
+}

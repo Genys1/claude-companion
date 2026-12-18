@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.1.2.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.1.2.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.2.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.2.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.1.2.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.2.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -29,6 +29,16 @@ Open a singleplayer world and type `@claude hi, what am I looking at?`. You shou
 
 Only use it on a server after this works. If something were broken, an `@claude` message could go to public chat.
 
+## Settings menu
+
+Press **Esc** and click the orange **sparkle button** next to "Options..." (or type `/claude settings`). It has:
+
+- **Voice replies** on/off, **Voice volume**, **Voice speed**, **Voice** (choose from the voices installed in Windows) and **Test voice**
+- **Send screenshot** and **Send chat** on/off: what Claude gets to see
+- **Companion** on/off
+- **Edit personality:** opens `CLAUDE.md` in Notepad
+- **Stop talking:** stops the voice and cancels a question
+
 ## Commands
 
 | Command | What it does |
@@ -40,6 +50,7 @@ Only use it on a server after this works. If something were broken, an `@claude`
 | `/claude screen on\|off` | Send a screenshot with each question |
 | `/claude chat on\|off` | Send the last few chat lines with each question |
 | `/claude companion on\|off` | Show or hide the companion |
+| `/claude settings` | Open the settings menu |
 | `/claude stop` | Stop talking or cancel the current question |
 
 You can change both keys in Options → Controls → Key Binds → Claude Companion.
@@ -48,7 +59,7 @@ You can change both keys in Options → Controls → Key Binds → Claude Compan
 
 - Settings: `%appdata%\.minecraft\config\claude-companion.properties`
   - `claudeCommand`: the mod looks for Claude Code by itself. If it still isn't found, put its full path here with forward slashes, for example `C:/Users/YOU/.local/bin/claude.exe`
-  - `voiceName`: a Windows voice, for example `Microsoft Zira Desktop`; `voiceRate`: from -10 to 10
+  - `voiceName`, `voiceVolume` (0 to 100), `voiceRate` (-10 to 10): easier to change in the settings menu
   - `speechLanguage`: for push-to-talk, for example `en-US`
   - `model`: optional Claude model name
 - Personality: `%appdata%\.minecraft\claude-companion\CLAUDE.md`. Edit it to change how Claude talks.

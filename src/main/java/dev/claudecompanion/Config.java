@@ -18,6 +18,8 @@ public final class Config {
 	public boolean voiceReplies = true;
 	/** Optional Windows voice name, e.g. "Microsoft Zira Desktop" (empty = default voice). */
 	public String voiceName = "";
+	/** Voice volume from 0 to 100. */
+	public int voiceVolume = 100;
 	/** Speech rate from -10 (slow) to 10 (fast). */
 	public int voiceRate = 1;
 	/** Send a screenshot of your screen with every question. */
@@ -48,6 +50,7 @@ public final class Config {
 			c.voiceReplies = bool(p, "voiceReplies", c.voiceReplies);
 			c.voiceName = p.getProperty("voiceName", c.voiceName).trim();
 			c.voiceRate = integer(p, "voiceRate", c.voiceRate);
+			c.voiceVolume = Math.max(0, Math.min(100, integer(p, "voiceVolume", c.voiceVolume)));
 			c.sendScreenshot = bool(p, "sendScreenshot", c.sendScreenshot);
 			c.sendRecentChat = bool(p, "sendRecentChat", c.sendRecentChat);
 			c.showCompanion = bool(p, "showCompanion", c.showCompanion);
@@ -65,6 +68,7 @@ public final class Config {
 		p.setProperty("voiceReplies", Boolean.toString(voiceReplies));
 		p.setProperty("voiceName", voiceName);
 		p.setProperty("voiceRate", Integer.toString(voiceRate));
+		p.setProperty("voiceVolume", Integer.toString(voiceVolume));
 		p.setProperty("sendScreenshot", Boolean.toString(sendScreenshot));
 		p.setProperty("sendRecentChat", Boolean.toString(sendRecentChat));
 		p.setProperty("showCompanion", Boolean.toString(showCompanion));

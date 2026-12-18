@@ -50,9 +50,10 @@ public final class Voice {
 						Add-Type -AssemblyName System.Speech
 						$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 						$s.Rate = %d
+						$s.Volume = %d
 						%s
 						$s.Speak([Console]::In.ReadToEnd())
-						""".formatted(Math.max(-10, Math.min(10, config.voiceRate)), selectVoiceLine());
+						""".formatted(Math.max(-10, Math.min(10, config.voiceRate)), Math.max(0, Math.min(100, config.voiceVolume)), selectVoiceLine());
 				p = powershell(script);
 			} else if (MAC) {
 				p = new ProcessBuilder("say", "-f", "-").start();
@@ -72,6 +73,30 @@ public final class Voice {
 		String name = config.voiceName;
 		if (name.isBlank() || !name.matches("[A-Za-z0-9 ()._\\-]+")) return "";
 		return "try { $s.SelectVoice('" + name + "') } catch {}";
+	}
+
+	/** Names of the Windows voices installed on this PC (empty list elsewhere or on failure). */
+	public static void listVoices(Consumer<List<String>> onVoices) {
+		if (!WINDOWS) {
+			onVoices.accept(List.of());
+			return;
+		}
+		CompletableFuture.runAsync(() -> {
+			try {
+				Process p = powershell("""
+						[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+						Add-Type -AssemblyName System.Speech
+						(New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name }
+						""");
+				p.getOutputStream().close();
+				String out = read(p.getInputStream());
+				p.waitFor();
+				onVoices.accept(out.lines().map(String::strip).filter(l -> !l.isEmpty()).toList());
+			} catch (Exception e) {
+				ClaudeCompanionClient.LOG.warn("Could not list voices", e);
+				onVoices.accept(List.of());
+			}
+		});
 	}
 
 	public void stopSpeaking() {

@@ -23,11 +23,19 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.SpriteIconButton;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
@@ -45,6 +53,8 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	private KeyMapping talkKey;
 	private KeyMapping companionKey;
+
+	private boolean openSettingsNextTick;
 
 	/** A question waiting a few ticks so the chat screen has closed before the screenshot. */
 	private String pendingQuestion;
@@ -78,10 +88,54 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, buildContext) -> dispatcher.register(command()));
 
 		ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+		ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
+			if (screen instanceof PauseScreen pause && pause.showsPauseMenu()) addSettingsButton(screen);
+		});
 		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> {
 			voice.shutdown();
 			bridge.cancel();
 		});
+	}
+
+	private Screen settingsScreen(Screen parent) {
+		return new ClaudeSettingsScreen(parent, config, voice, () -> {
+			bridge.cancel();
+			pendingQuestion = null;
+			companion.setThinking(false);
+		});
+	}
+
+	/**
+	 * Puts a small Claude button at the end of the pause menu's "Options..." row, next to any
+	 * icon buttons other mods have put there. Falls back to the top-left corner if that row isn't found.
+	 */
+	private void addSettingsButton(Screen screen) {
+		var widgets = Screens.getWidgets(screen);
+		AbstractWidget options = null;
+		for (AbstractWidget wd : widgets) {
+			if (wd.getMessage().getContents() instanceof TranslatableContents t && t.getKey().equals("menu.options")) {
+				options = wd;
+				break;
+			}
+		}
+		int x = 4;
+		int y = 4;
+		if (options != null) {
+			y = options.getY();
+			int rightEdge = options.getRight();
+			for (AbstractWidget wd : widgets) {
+				if (wd.getY() == y && wd.getRight() > rightEdge) rightEdge = wd.getRight();
+			}
+			x = rightEdge + 4;
+		}
+		SpriteIconButton button = SpriteIconButton.builder(Component.literal("Claude settings"),
+						b -> Minecraft.getInstance().gui.setScreen(settingsScreen(screen)), true)
+				.sprite(Identifier.fromNamespaceAndPath(MOD_ID, "icon/claude"), 15, 15)
+				.width(20)
+				.build();
+		button.setPosition(x, y);
+		button.setTooltip(Tooltip.create(Component.literal("Claude settings")));
+		widgets.add(button);
 	}
 
 	/** Returns the question if the chat message is meant for Claude, otherwise null. */
@@ -108,6 +162,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 				.then(toggle("screen", "Sending screenshots", v -> config.sendScreenshot = v))
 				.then(toggle("chat", "Sending recent chat", v -> config.sendRecentChat = v))
 				.then(toggle("companion", "The companion", v -> config.showCompanion = v))
+				.then(ClientCommands.literal("settings").executes(c -> {
+					openSettingsNextTick = true;
+					return 1;
+				}))
 				.then(ClientCommands.literal("stop").executes(c -> {
 					voice.stopSpeaking();
 					bridge.cancel();
@@ -138,12 +196,17 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		String key = talkKey.getTranslatedKeyMessage().getString();
 		c.getSource().sendFeedback(say("Talk to me by typing  @claude <message>  in chat, or press "
 				+ key + " to speak. Only you see my replies: nothing goes to the server. "
-				+ "Settings: /claude voice|screen|chat|companion on|off, /claude stop."));
+				+ "Settings: the Claude button in the pause menu, or /claude settings. /claude stop stops me talking."));
 		return 1;
 	}
 
 	private void tick(Minecraft mc) {
 		companion.tick(mc, config.showCompanion);
+
+		if (openSettingsNextTick) {
+			openSettingsNextTick = false;
+			mc.gui.setScreen(settingsScreen(null));
+		}
 
 		while (companionKey.consumeClick()) {
 			config.showCompanion = !config.showCompanion;
