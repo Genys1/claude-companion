@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.3.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.3.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.4.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.4.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.3.0.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.4.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -39,6 +39,16 @@ Press **Esc** and click the orange **sparkle button** next to "Options..." (or t
 - **Edit personality:** opens `CLAUDE.md` in Notepad
 - **Stop talking:** stops the voice and cancels a question
 
+## Money and PvP
+
+- **Ask inside menus:** open the auction house, orders, a shop or a chest, then **hold B** and ask ("is this a good price?", "what should I sell first?"). Claude reads every item in the menu, with its lore and prices, and sees the screenshot.
+- **Open the AH or orders by asking:** "open the auction house for elytra" or "check orders for netherite". Claude runs `/ah <item>` or `/orders <item>`, but only when you ask. If DonutSMP uses different commands, change `ahCommand` / `ordersCommand` in the settings file (`{item}` is the item). You can turn this off in settings.
+- **Notebook:** Claude saves prices it sees, your trades, and anything you tell it to remember (like base coordinates) in `memory.md`, and reads it with every question, even after a restart. Ask "what did elytra sell for?" later. Open it with **Edit notebook** in settings or `/claude memory`.
+- **Death tips:** when you die, Claude gives one short tip based on the death message, your gear and the visible gear of players near you. Turn it off in settings.
+- **Kit check:** `/claude kit` rates your armor, enchantments, weapon, totems, pearls and food and names the most important upgrade.
+
+Claude only ever advises, except opening the AH or orders when you ask. It never plays, clicks, buys or warns you about players automatically.
+
 ## Voice
 
 - The first time Claude speaks, the mod downloads the voice program and the voice you picked (about 80 MB). The first time you hold **B**, it downloads Whisper and its speech model (about 150 MB, or 490 MB for "Accurate"). Progress shows above your hotbar. After that it's instant and works offline.
@@ -59,6 +69,8 @@ Press **Esc** and click the orange **sparkle button** next to "Options..." (or t
 | `/claude screen on\|off` | Send a screenshot with each question |
 | `/claude chat on\|off` | Send the last few chat lines with each question |
 | `/claude companion on\|off` | Show or hide the companion |
+| `/claude kit` | Rate your PvP kit |
+| `/claude memory` | Open Claude's notebook |
 | `/claude settings` | Open the settings menu |
 | `/claude stop` | Stop talking or cancel the current question |
 

@@ -22,13 +22,15 @@ public final class ClaudeSettingsScreen extends Screen {
 	private final Config config;
 	private final Voice voice;
 	private final Runnable onStop;
+	private final Memory memory;
 
-	public ClaudeSettingsScreen(Screen parent, Config config, Voice voice, Runnable onStop) {
+	public ClaudeSettingsScreen(Screen parent, Config config, Voice voice, Memory memory, Runnable onStop) {
 		super(Component.literal("Claude settings"));
 		this.parent = parent;
 		this.config = config;
 		this.voice = voice;
 		this.onStop = onStop;
+		this.memory = memory;
 	}
 
 	@Override
@@ -46,8 +48,8 @@ public final class ClaudeSettingsScreen extends Screen {
 		int gap = 10;
 		int left = width / 2 - w - gap / 2;
 		int right = width / 2 + gap / 2;
-		int y = Math.max(32, height / 2 - 92);
-		int row = 24;
+		int y = topY();
+		int row = 22;
 
 		// Left column: voice.
 		addRenderableWidget(CycleButton.onOffBuilder(config.voiceReplies)
@@ -141,8 +143,23 @@ public final class ClaudeSettingsScreen extends Screen {
 				})).setTooltip(Tooltip.create(Component.literal(
 						"Fast: 150 MB download, answers quickly. Accurate: 490 MB, understands you better but takes a few seconds longer.")));
 
+		addRenderableWidget(CycleButton.onOffBuilder(config.deathTips)
+				.create(left, y + row * 6, w, 20, Component.literal("Death tips"), (b, v) -> {
+					config.deathTips = v;
+					config.save();
+				})).setTooltip(Tooltip.create(Component.literal("After you die, Claude gives one short tip for next time.")));
+		addRenderableWidget(CycleButton.onOffBuilder(config.menuCommands)
+				.create(right, y + row * 6, w, 20, Component.literal("Open AH/orders"), (b, v) -> {
+					config.menuCommands = v;
+					config.save();
+				})).setTooltip(Tooltip.create(Component.literal(
+						"When you ask, Claude opens the auction house or orders searched for an item (/" + config.ahCommand + ", /" + config.ordersCommand + "). Only when you ask.")));
+		addRenderableWidget(Button.builder(Component.literal("Edit notebook"), b -> ClaudeCompanionClient.openFile(memory.file()))
+				.bounds(left, y + row * 7, w, 20)
+				.tooltip(Component.literal("Claude's notebook of prices, trades and things you asked it to remember."))
+				.build());
 		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
-				.bounds(width / 2 - 100, y + row * 6 + 8, 200, 20).build());
+				.bounds(right, y + row * 7, w, 20).build());
 	}
 
 	private void openPersonality() {
@@ -161,7 +178,11 @@ public final class ClaudeSettingsScreen extends Screen {
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor g) {
 		super.extractRenderState(g);
-		g.centeredText(font, title, width / 2, Math.max(32, height / 2 - 92) - 18, 0xFFFFFFFF);
+		g.centeredText(font, title, width / 2, topY() - 14, 0xFFFFFFFF);
+	}
+
+	private int topY() {
+		return Math.max(24, height / 2 - 92);
 	}
 
 	@Override

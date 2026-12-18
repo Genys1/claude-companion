@@ -3,6 +3,8 @@ package dev.claudecompanion;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.CompletableFuture;
 
 import com.mojang.blaze3d.platform.InputConstants;
@@ -24,6 +26,7 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
@@ -35,6 +38,7 @@ import net.minecraft.client.gui.components.SpriteIconButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -55,6 +59,26 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private KeyMapping companionKey;
 
 	private boolean openSettingsNextTick;
+	private Memory memory;
+
+	/** The talk key is held while a menu (auction house, chest...) is open. */
+	private boolean menuTalkDown;
+	private boolean wasDead;
+	private int deathTipTicks;
+	private String deathSnapshot;
+	private long lastDeathTip;
+
+	/** Tags Claude can put in a reply; the mod acts on them and hides them. */
+	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS)\\s*:\\s*(.*?)\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+	private static final String RULES = """
+			[How to reply]
+			Plain text, 1 to 3 short sentences: it's shown in chat and read aloud. You may add these tags; the mod acts on them and hides them:
+			[[REMEMBER: note]] adds a line to your notebook. Save useful prices you see (item, price, where: auction house, orders, chat), trades the player makes, and anything they ask you to remember. Keep notes short, don't write the date (it's added for you) and don't repeat notes already in the notebook.
+			[[FORGET: words]] deletes notebook lines containing those words, when something is outdated or the player asks.
+			[[AH: item]] opens the auction house searched for an item. [[ORDERS: item]] opens buy orders for an item. Use one of these only when the player asks to open, check or search the auction house, orders or prices of an item. At most one per reply, with a short plain item name like "diamond sword".
+			Answer what the player asked; don't bring up other things unless they matter right now. Help the player make money and win PvP fights with advice when asked. Never suggest cheats, macros, dupes, alts for exploits or anything against server rules.
+
+			""";
 
 	/** A question waiting a few ticks so the chat screen has closed before the screenshot. */
 	private String pendingQuestion;
@@ -65,6 +89,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		config = Config.load(FabricLoader.getInstance().getConfigDir().resolve("claude-companion.properties"));
 		workDir = FabricLoader.getInstance().getGameDir().resolve("claude-companion");
 		ClaudeBridge.writeDefaultInstructions(workDir);
+		memory = new Memory(workDir);
 		bridge = new ClaudeBridge(config, workDir);
 		voice = new Voice(config, msg -> {
 			Minecraft mc = Minecraft.getInstance();
@@ -93,6 +118,18 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(this::tick);
 		ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
 			if (screen instanceof PauseScreen pause && pause.showsPauseMenu()) addSettingsButton(screen);
+			if (screen instanceof AbstractContainerScreen<?>) {
+				// Keys don't reach key bindings while a menu is open, so listen on the menu itself.
+				ScreenKeyboardEvents.afterKeyPress(screen).register((s, key) -> {
+					if (!talkKey.matches(key)) return;
+					if (voice.usesWhisper()) menuTalkDown = true;
+					else if (!voice.isListening()) startListening(mc);
+				});
+				ScreenKeyboardEvents.afterKeyRelease(screen).register((s, key) -> {
+					if (talkKey.matches(key)) menuTalkDown = false;
+				});
+				ScreenEvents.remove(screen).register(s -> menuTalkDown = false);
+			}
 		});
 		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> {
 			voice.shutdown();
@@ -101,7 +138,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	}
 
 	private Screen settingsScreen(Screen parent) {
-		return new ClaudeSettingsScreen(parent, config, voice, () -> {
+		return new ClaudeSettingsScreen(parent, config, voice, memory, () -> {
 			bridge.cancel();
 			pendingQuestion = null;
 			companion.setThinking(false);
@@ -165,6 +202,14 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 				.then(toggle("screen", "Sending screenshots", v -> config.sendScreenshot = v))
 				.then(toggle("chat", "Sending recent chat", v -> config.sendRecentChat = v))
 				.then(toggle("companion", "The companion", v -> config.showCompanion = v))
+				.then(ClientCommands.literal("kit").executes(c -> {
+					ask("Rate my PvP kit: armor, enchantments, weapon, totems, pearls, food and potions. What's the single most important upgrade?");
+					return 1;
+				}))
+				.then(ClientCommands.literal("memory").executes(c -> {
+					openFile(memory.file());
+					return 1;
+				}))
 				.then(ClientCommands.literal("settings").executes(c -> {
 					openSettingsNextTick = true;
 					return 1;
@@ -199,7 +244,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		String key = talkKey.getTranslatedKeyMessage().getString();
 		c.getSource().sendFeedback(say("Talk to me by typing  @claude <message>  in chat, or press "
 				+ key + " to speak (hold it while you talk). Only you see my replies: nothing goes to the server. "
-				+ "Settings: the Claude button in the pause menu, or /claude settings. /claude stop stops me talking."));
+				+ "Hold " + key + " in the auction house or a shop to ask about it. /claude kit rates your PvP kit, /claude memory opens my notebook, /claude settings opens settings, /claude stop stops me."));
 		return 1;
 	}
 
@@ -221,7 +266,8 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			while (talkKey.consumeClick()) {
 				// presses are handled through isDown below
 			}
-			boolean down = talkKey.isDown() && mc.gui.screen() == null;
+			Screen open = mc.gui.screen();
+			boolean down = open == null ? talkKey.isDown() : (open instanceof AbstractContainerScreen<?> && menuTalkDown);
 			if (down && !recording) {
 				recording = startRecording(mc);
 			} else if (!down && recording) {
@@ -237,7 +283,23 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		if (pendingQuestion != null && --pendingTicks <= 0) {
 			String q = pendingQuestion;
 			pendingQuestion = null;
-			send(mc, q);
+			send(mc, q, false);
+		}
+
+		// After you die: one short tip. Gear is noted at the moment of death, before it drops.
+		boolean dead = mc.player != null && mc.player.isDeadOrDying();
+		if (dead && !wasDead && config.deathTips && System.currentTimeMillis() - lastDeathTip > 20_000) {
+			deathSnapshot = GameContext.describe(mc);
+			deathTipTicks = 20; // wait a second for the death message to arrive in chat
+		}
+		wasDead = dead;
+		if (deathTipTicks > 0 && --deathTipTicks == 0) {
+			if (!bridge.isBusy() && pendingQuestion == null && deathSnapshot != null) {
+				lastDeathTip = System.currentTimeMillis();
+				companion.setThinking(true);
+				send(mc, "I just died. Using the death message in chat, my gear and the gear of any players near me, give me ONE short, concrete tip for next time (1 or 2 sentences). No AH or ORDERS tags.", true);
+			}
+			deathSnapshot = null;
 		}
 	}
 
@@ -305,10 +367,18 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		pendingTicks = 3;
 	}
 
-	private void send(Minecraft mc, String question) {
-		mc.gui.hud.setOverlayMessage(say("Claude is thinking..."), false);
-		StringBuilder prompt = new StringBuilder();
-		prompt.append("[Game info]\n").append(GameContext.describe(mc)).append('\n');
+	private void send(Minecraft mc, String question, boolean deathTip) {
+		if (!deathTip) mc.gui.hud.setOverlayMessage(say("Claude is thinking..."), false);
+		StringBuilder prompt = new StringBuilder(RULES);
+		String notes = memory.read();
+		prompt.append("[Your notebook]\n").append(notes.isEmpty() ? "(empty)" : notes).append("\n\n");
+		if (deathTip && deathSnapshot != null) {
+			prompt.append("[Game info at the moment of death]\n").append(deathSnapshot).append('\n');
+		} else {
+			prompt.append("[Game info]\n").append(GameContext.describe(mc)).append('\n');
+			String menu = GameContext.describeMenu(mc);
+			if (menu != null) prompt.append("[Open menu: what the player is looking at]\n").append(menu).append('\n');
+		}
 		if (config.sendRecentChat) {
 			var lines = context.recentChat();
 			if (!lines.isEmpty()) {
@@ -318,20 +388,20 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			}
 		}
 
-		if (config.sendScreenshot && mc.level != null) {
+		if (config.sendScreenshot && mc.level != null && !deathTip) {
 			Path file = workDir.resolve("screen.png");
 			try {
 				Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), 2, image -> CompletableFuture.runAsync(() -> {
 					boolean ok = save(image, file);
 					if (ok) prompt.append("[Screenshot]\nWhat the player sees right now is saved at ./screen.png\n\n");
-					finishPrompt(mc, prompt, question);
+					finishPrompt(mc, prompt, question, false);
 				}));
 				return;
 			} catch (Exception e) {
 				LOG.warn("Screenshot failed", e);
 			}
 		}
-		finishPrompt(mc, prompt, question);
+		finishPrompt(mc, prompt, question, deathTip);
 	}
 
 	private static boolean save(NativeImage image, Path file) {
@@ -345,12 +415,14 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		}
 	}
 
-	private void finishPrompt(Minecraft mc, StringBuilder prompt, String question) {
-		prompt.append("[Player says]\n").append(question).append('\n');
-		bridge.ask(prompt.toString(), reply -> mc.execute(() -> {
+	private void finishPrompt(Minecraft mc, StringBuilder prompt, String question, boolean deathTip) {
+		prompt.append(deathTip ? "[Event]\n" : "[Player says]\n").append(question).append('\n');
+		bridge.ask(prompt.toString(), raw -> mc.execute(() -> {
 			companion.setThinking(false);
 			mc.gui.hud.setOverlayMessage(Component.empty(), false);
-			chat(mc, Component.literal("[Claude] ").withStyle(ChatFormatting.AQUA)
+			String reply = handleTags(mc, raw, !deathTip);
+			if (reply.isBlank()) return;
+			chat(mc, Component.literal(deathTip ? "[Claude tip] " : "[Claude] ").withStyle(ChatFormatting.AQUA)
 					.append(Component.literal(reply).withStyle(ChatFormatting.WHITE)));
 			if (config.voiceReplies) voice.speak(reply);
 		}), err -> mc.execute(() -> {
@@ -358,6 +430,56 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			mc.gui.hud.setOverlayMessage(Component.empty(), false);
 			chat(mc, error(err));
 		}));
+	}
+
+	/** Acts on Claude's tags and returns the reply without them. */
+	private String handleTags(Minecraft mc, String reply, boolean allowCommands) {
+		Matcher m = TAG.matcher(reply);
+		boolean opened = false;
+		int remembered = 0;
+		while (m.find()) {
+			String kind = m.group(1).toUpperCase(Locale.ROOT);
+			String value = m.group(2).strip();
+			switch (kind) {
+				case "REMEMBER" -> {
+					memory.remember(value);
+					remembered++;
+				}
+				case "FORGET" -> memory.forget(value);
+				case "AH", "ORDERS" -> {
+					if (allowCommands && !opened && config.menuCommands) {
+						opened = openMarket(mc, kind.equals("AH") ? config.ahCommand : config.ordersCommand, value);
+					}
+				}
+				default -> { }
+			}
+		}
+		if (remembered > 0) mc.gui.hud.setOverlayMessage(say("Saved to my notebook"), false);
+		return TAG.matcher(reply).replaceAll("").replaceAll("[ \\t]{2,}", " ").strip();
+	}
+
+	/** Runs the auction house / orders command for an item, if the item name is plain text. */
+	private boolean openMarket(Minecraft mc, String template, String item) {
+		String clean = item.replaceAll("[^A-Za-z0-9 _'\\-]", "").replaceAll("\\s+", " ").strip();
+		if (clean.isEmpty() || clean.length() > 40 || mc.getConnection() == null || mc.player == null) return false;
+		String cmd = template.strip();
+		if (cmd.startsWith("/")) cmd = cmd.substring(1);
+		cmd = cmd.replace("{item}", clean.toLowerCase(Locale.ROOT)).strip();
+		if (cmd.isEmpty()) return false;
+		chat(mc, say("Opening /" + cmd));
+		mc.getConnection().sendCommand(cmd);
+		return true;
+	}
+
+	static void openFile(Path file) {
+		try {
+			String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+			if (os.contains("win")) new ProcessBuilder("notepad.exe", file.toString()).start();
+			else if (os.contains("mac")) new ProcessBuilder("open", "-t", file.toString()).start();
+			else new ProcessBuilder("xdg-open", file.toString()).start();
+		} catch (Exception e) {
+			LOG.warn("Could not open {}", file, e);
+		}
 	}
 
 	private static void chat(Minecraft mc, Component c) {

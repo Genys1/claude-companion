@@ -34,6 +34,14 @@ public final class Config {
 	public String speechEngine = "whisper";
 	/** Whisper model: base.en (fast) or small.en (more accurate, slower, bigger download). */
 	public String whisperModel = "base.en";
+	/** After you die, Claude gives one short tip. */
+	public boolean deathTips = true;
+	/** Claude may open the auction house or orders for an item you ask about. */
+	public boolean menuCommands = true;
+	/** Command for the auction house; {item} is replaced with the item. No leading slash. */
+	public String ahCommand = "ah {item}";
+	/** Command for buy orders; {item} is replaced with the item. No leading slash. */
+	public String ordersCommand = "orders {item}";
 	/** Seconds to wait for Claude before giving up. */
 	public int timeoutSeconds = 120;
 
@@ -61,6 +69,10 @@ public final class Config {
 			c.speechLanguage = p.getProperty("speechLanguage", c.speechLanguage).trim();
 			c.timeoutSeconds = integer(p, "timeoutSeconds", c.timeoutSeconds);
 			c.speechEngine = p.getProperty("speechEngine", c.speechEngine).trim();
+			c.deathTips = bool(p, "deathTips", c.deathTips);
+			c.menuCommands = bool(p, "menuCommands", c.menuCommands);
+			c.ahCommand = p.getProperty("ahCommand", c.ahCommand).trim();
+			c.ordersCommand = p.getProperty("ordersCommand", c.ordersCommand).trim();
 			c.whisperModel = p.getProperty("whisperModel", c.whisperModel).trim();
 			if (integer(p, "settingsVersion", 1) < 2) {
 				// Before 0.3.0 there were only Windows voices: move to the natural voice.
@@ -86,6 +98,10 @@ public final class Config {
 		p.setProperty("speechLanguage", speechLanguage);
 		p.setProperty("timeoutSeconds", Integer.toString(timeoutSeconds));
 		p.setProperty("speechEngine", speechEngine);
+		p.setProperty("deathTips", Boolean.toString(deathTips));
+		p.setProperty("menuCommands", Boolean.toString(menuCommands));
+		p.setProperty("ahCommand", ahCommand);
+		p.setProperty("ordersCommand", ordersCommand);
 		p.setProperty("whisperModel", whisperModel);
 		p.setProperty("settingsVersion", "2");
 		try {
