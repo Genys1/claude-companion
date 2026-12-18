@@ -74,7 +74,7 @@ public final class ClaudeBridge {
 
 	private String run(String prompt, boolean resume) throws Exception {
 		List<String> cmd = new ArrayList<>();
-		String exe = config.claudeCommand.isBlank() ? "claude" : config.claudeCommand;
+		String exe = findClaude(config.claudeCommand);
 		if (WINDOWS && !exe.toLowerCase(Locale.ROOT).endsWith(".exe")) {
 			// "claude" may be claude.exe or an npm claude.cmd: let cmd.exe find it on PATH.
 			cmd.add("cmd.exe");
@@ -128,6 +128,31 @@ public final class ClaudeBridge {
 			throw new Exception(msg.isEmpty() ? "exit code " + p.exitValue() : msg);
 		}
 		return stdout;
+	}
+
+	/**
+	 * "claude" alone only works if Claude Code is on PATH. The Windows installer often leaves it
+	 * off PATH, so look in the places it and npm install to.
+	 */
+	private static String findClaude(String configured) {
+		String c = configured == null ? "" : configured.strip();
+		if (!c.isEmpty() && !c.equalsIgnoreCase("claude")) return c;
+		String home = System.getProperty("user.home", "");
+		List<Path> candidates = new ArrayList<>();
+		if (WINDOWS) {
+			candidates.add(Path.of(home, ".local", "bin", "claude.exe"));
+			String appData = System.getenv("APPDATA");
+			if (appData != null) candidates.add(Path.of(appData, "npm", "claude.cmd"));
+		} else {
+			candidates.add(Path.of(home, ".local", "bin", "claude"));
+			candidates.add(Path.of(home, ".claude", "local", "claude"));
+			candidates.add(Path.of("/opt/homebrew/bin/claude"));
+			candidates.add(Path.of("/usr/local/bin/claude"));
+		}
+		for (Path p : candidates) {
+			if (Files.isRegularFile(p)) return p.toString();
+		}
+		return "claude";
 	}
 
 	private static CompletableFuture<byte[]> readAsync(InputStream s) {

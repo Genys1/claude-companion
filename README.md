@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.1.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.1.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.1.1.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.1.1.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.1.0.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.1.1.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -47,7 +47,7 @@ You can change both keys in Options → Controls → Key Binds → Claude Compan
 ## Settings and personality
 
 - Settings: `%appdata%\.minecraft\config\claude-companion.properties`
-  - `claudeCommand`: if Claude Code isn't found, put its full path here, for example `C:\\Users\\YOU\\.local\\bin\\claude.exe`
+  - `claudeCommand`: the mod looks for Claude Code by itself. If it still isn't found, put its full path here with forward slashes, for example `C:/Users/YOU/.local/bin/claude.exe`
   - `voiceName`: a Windows voice, for example `Microsoft Zira Desktop`; `voiceRate`: from -10 to 10
   - `speechLanguage`: for push-to-talk, for example `en-US`
   - `model`: optional Claude model name
