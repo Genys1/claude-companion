@@ -154,12 +154,18 @@ public final class ClaudeSettingsScreen extends Screen {
 					config.save();
 				})).setTooltip(Tooltip.create(Component.literal(
 						"When you ask, Claude opens the auction house or orders searched for an item (/" + config.ahCommand + ", /" + config.ordersCommand + "). Only when you ask.")));
+		addRenderableWidget(CycleButton.onOffBuilder(config.webAccess)
+				.create(left, y + row * 7, w, 20, Component.literal("Web access"), (b, v) -> {
+					config.webAccess = v;
+					config.save();
+				})).setTooltip(Tooltip.create(Component.literal(
+						"Claude may search the web and read pages, like price sites and the DonutSMP wiki. Answers that need it take 10-30 seconds. It can only read, never log in or buy.")));
 		addRenderableWidget(Button.builder(Component.literal("Edit notebook"), b -> ClaudeCompanionClient.openFile(memory.file()))
-				.bounds(left, y + row * 7, w, 20)
+				.bounds(right, y + row * 7, w, 20)
 				.tooltip(Component.literal("Claude's notebook of prices, trades and things you asked it to remember."))
 				.build());
 		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
-				.bounds(right, y + row * 7, w, 20).build());
+				.bounds(width / 2 - 100, y + row * 8 + 6, 200, 20).build());
 	}
 
 	private void openPersonality() {
@@ -182,7 +188,7 @@ public final class ClaudeSettingsScreen extends Screen {
 	}
 
 	private int topY() {
-		return Math.max(24, height / 2 - 92);
+		return Math.max(24, height / 2 - 104);
 	}
 
 	@Override

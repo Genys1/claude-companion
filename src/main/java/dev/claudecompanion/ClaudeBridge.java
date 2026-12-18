@@ -99,11 +99,13 @@ public final class ClaudeBridge {
 			cmd.add("--session-id");
 		}
 		cmd.add(sessionId);
-		// Claude may only look at the screenshot; it can't run commands or change files.
+		// Claude may look at the screenshot (and the web, if allowed); it can't run commands or change files.
 		cmd.add("--allowedTools");
 		cmd.add("Read");
+		if (config.webAccess) cmd.addAll(List.of("WebSearch", "WebFetch"));
 		cmd.add("--disallowedTools");
-		cmd.addAll(List.of("Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task"));
+		cmd.addAll(List.of("Bash", "Edit", "Write", "NotebookEdit", "Task"));
+		if (!config.webAccess) cmd.addAll(List.of("WebFetch", "WebSearch"));
 		if (!config.model.isBlank() && config.model.matches("[A-Za-z0-9._\\-\\[\\]]+")) {
 			cmd.add("--model");
 			cmd.add(config.model);

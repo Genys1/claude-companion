@@ -370,6 +370,11 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private void send(Minecraft mc, String question, boolean deathTip) {
 		if (!deathTip) mc.gui.hud.setOverlayMessage(say("Claude is thinking..."), false);
 		StringBuilder prompt = new StringBuilder(RULES);
+		if (config.webAccess) {
+			prompt.append("[Web access is on]\nYou may use WebSearch and WebFetch when the answer needs current information: prices, ")
+					.append("DonutSMP wiki pages, commands, updates. Only look things up when it helps; say in a few words where the information came from ")
+					.append("(for example \"the DonutSMP wiki says\"), no links or source lists, and keep the reply short.\n\n");
+		}
 		String notes = memory.read();
 		prompt.append("[Your notebook]\n").append(notes.isEmpty() ? "(empty)" : notes).append("\n\n");
 		if (deathTip && deathSnapshot != null) {
@@ -455,7 +460,12 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			}
 		}
 		if (remembered > 0) mc.gui.hud.setOverlayMessage(say("Saved to my notebook"), false);
-		return TAG.matcher(reply).replaceAll("").replaceAll("[ \\t]{2,}", " ").strip();
+		String text = TAG.matcher(reply).replaceAll("");
+		// Web answers often end with a "Sources:" list of links: fine on a page, bad in chat and read aloud.
+		text = text.replaceAll("(?is)\\n\\s*\\**sources?\\**:.*$", "");
+		text = text.replaceAll("\\[([^\\]]+)\\]\\((https?://[^)]+)\\)", "$1"); // [name](link) -> name
+		text = text.replace("`", "");
+		return text.replaceAll("[ \\t]{2,}", " ").strip();
 	}
 
 	/** Runs the auction house / orders command for an item, if the item name is plain text. */
