@@ -2,6 +2,8 @@ package dev.claudecompanion;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -47,6 +49,8 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.Slot;
 
 public final class ClaudeCompanionClient implements ClientModInitializer {
 	public static final String MOD_ID = "claude-companion";
@@ -86,10 +90,11 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			[[FORGET: words]] deletes notebook lines containing those words, when something is outdated or the player asks.
 			[[AH: item]] opens the auction house searched for an item. [[ORDERS: item]] opens buy orders for an item. Use one of these only when the player asks to open, check or search the auction house, orders or prices of an item. At most one per reply, with a short plain item name like "diamond sword".
 			[[PRICE: item]] checks prices: the mod opens the auction house for that item, waits for it to load and asks you again with every listing, so you can give the real price. Use it when the player asks what something is worth, sells for or costs, unless they're already looking at the auction house for it. Don't also use [[AH:]] in that reply; just say you're checking.
-			[[WAYPOINT_ADD: name | x y z | color]] saves a waypoint that highlights that block. For "here" or "this spot" use the block under the player (their y minus 1); for "this block", "that spawner" and so on use the block they're looking at. Color is optional: red, orange, yellow, green, aqua, blue, purple, pink, white.
+			[[WAYPOINT_ADD: name | x y z | color]] saves a waypoint that highlights that block. One waypoint can also cover several blocks: "x y z to x y z" highlights a whole area (corner to corner, each side at most 64 blocks), and "x y z; x y z; x y z" highlights a few separate blocks (up to 33), e.g. a farm, a base outline or a group of spawners. For "here" or "this spot" use the block under the player (their y minus 1); for "this block", "that spawner" and so on use the block they're looking at. Color is optional: red, orange, yellow, green, aqua, blue, purple, pink, white.
 			[[WAYPOINT_EDIT: name | new name | x y z | color]] changes a waypoint; write - for parts that stay the same.
 			[[WAYPOINT_DELETE: name]] deletes a waypoint. Only add, edit or delete waypoints when the player asks.
 			[[COMMAND: command]] suggests one server command (without the slash), like "home base" or "sell all". It only runs if the player confirms it, so use it when they ask you to do something a command can do. Use a command from the server's command list. Never suggest commands that give away money or items unless the player clearly asked for exactly that.
+			Auction house listings mix single items and stacks, so whenever you talk about prices, work out the price for ONE item in each listing (price divided by amount) and always give both the price for 1 and for 64 (a full stack).
 			Answer what the player asked; don't bring up other things unless they matter right now. Help the player make money and win PvP fights with advice when asked. Never suggest cheats, macros, dupes, alts for exploits or anything against server rules.
 
 			""";
@@ -98,6 +103,17 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private String priceItem;
 	private int priceWaitTicks;
 	private int priceLoadTicks;
+	/** How many auction house pages a price check reads, clicking the next-page arrow in between. */
+	private static final int AH_PAGES = 4;
+	private final List<String> pricePages = new ArrayList<>();
+	/** The page as it was when we clicked the arrow (null before the first click). */
+	private String priceSeen;
+	private int priceClickTicks;
+	private int priceChangeTicks;
+	/** Talk mode: everything typed in chat goes to Claude instead of the server. */
+	private boolean talkMode;
+	private int talkHintTicks;
+
 	/** True while Claude answers a price check: no tags that open menus or run commands, so it can't loop. */
 	private boolean followUp;
 
@@ -132,6 +148,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		// "@claude ..." in chat goes to Claude and is never sent to the server.
 		ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
 			String question = stripPrefix(message);
+			if (question == null && talkMode) question = message.strip();
 			if (question == null) return true;
 			ask(question);
 			return false;
@@ -227,7 +244,13 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	private LiteralArgumentBuilder<FabricClientCommandSource> command() {
 		return ClientCommands.literal("claude")
-				.executes(c -> help(c))
+				.executes(c -> {
+					talkMode = !talkMode;
+					c.getSource().sendFeedback(say(talkMode
+							? "Talk mode on: everything you type in chat now goes to me, not the server. Type /claude again to go back to normal chat."
+							: "Talk mode off: chat goes to the server again."));
+					return 1;
+				})
 				.then(ClientCommands.literal("help").executes(this::help))
 				.then(toggle("voice", "Voice replies", v -> config.voiceReplies = v))
 				.then(toggle("screen", "Sending screenshots", v -> config.sendScreenshot = v))
@@ -282,6 +305,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					voice.stopSpeaking();
 					bridge.cancel();
 					priceItem = null;
+					pricePages.clear();
 					followUp = false;
 					companion.setThinking(false);
 					c.getSource().sendFeedback(say("Stopped."));
@@ -309,7 +333,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	private int help(CommandContext<FabricClientCommandSource> c) {
 		String key = talkKey.getTranslatedKeyMessage().getString();
-		c.getSource().sendFeedback(say("Talk to me by typing  @claude <message>  in chat, or press "
+		c.getSource().sendFeedback(say("Talk to me by typing  @claude <message>  or  /claude <message>, type /claude alone for talk mode (all chat goes to me), or press "
 				+ key + " to speak (hold it while you talk). Only you see my replies: nothing goes to the server. "
 				+ "Hold " + key + " in the auction house or a shop to ask about it. /claude waypoint add <name> marks the block you look at, /claude waypoints lists them, /claude kit rates your PvP kit, /claude memory opens my notebook, /claude settings opens settings, /claude stop stops me."));
 		return 1;
@@ -352,6 +376,11 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		}
 
 		if (priceItem != null) tickPriceCheck(mc);
+		if (mc.level == null) talkMode = false;
+		if (talkMode && mc.gui.screen() instanceof net.minecraft.client.gui.screens.ChatScreen && --talkHintTicks <= 0) {
+			talkHintTicks = 40;
+			mc.gui.hud.setOverlayMessage(say("Talk mode: chat goes to Claude (type /claude to stop)"), false);
+		}
 
 		if (pendingQuestion != null && --pendingTicks <= 0) {
 			String q = pendingQuestion;
@@ -376,28 +405,100 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		}
 	}
 
-	/** Waits for the auction house page to open and fill, then asks Claude to read the prices. */
+	/** Waits for the auction house to open, reads a few pages (clicking only the next-page arrow), then asks Claude. */
 	private void tickPriceCheck(Minecraft mc) {
-		boolean open = mc.gui.screen() instanceof AbstractContainerScreen<?> && GameContext.describeMenu(mc) != null;
-		if (!open) {
-			if (priceLoadTicks > 0 || --priceWaitTicks <= 0) {
-				// It never opened, or the player closed it before it loaded.
-				companion.setThinking(false);
-				chat(mc, say(priceLoadTicks > 0 ? "Price check cancelled: the auction house was closed."
-						: "The auction house didn't open, so I couldn't check prices for " + priceItem + "."));
-				priceItem = null;
+		Screen open = mc.gui.screen();
+		String menu = open instanceof AbstractContainerScreen<?> ? GameContext.describeMenu(mc) : null;
+		if (menu == null) {
+			if (!pricePages.isEmpty()) {
+				finishPriceCheck(mc);
+			} else if (priceLoadTicks > 0 || --priceWaitTicks <= 0) {
+				cancelPriceCheck(mc, priceLoadTicks > 0 ? "Price check cancelled: the auction house was closed."
+						: "The auction house didn't open, so I couldn't check prices for " + priceItem + ".");
 			}
 			return;
 		}
-		if (++priceLoadTicks < 15) return; // let the listings arrive
-		String item = priceItem;
+		AbstractContainerScreen<?> screen = (AbstractContainerScreen<?>) open;
+		if (looksLikeBuyScreen(screen.getTitle().getString())) {
+			// We only ever click the page arrow, so this shouldn't happen; if it does, touch nothing.
+			cancelPriceCheck(mc, "I stopped the price check because a buy screen opened. I never buy anything: close it or press Esc.");
+			return;
+		}
+		priceLoadTicks++;
+		if (priceSeen == null) {
+			if (priceLoadTicks < 15) return; // let the first page's listings arrive
+		} else if (menu.equals(priceSeen)) {
+			if (++priceClickTicks > 60) finishPriceCheck(mc); // the arrow did nothing: last page
+			return;
+		} else if (++priceChangeTicks < 12) {
+			return; // the next page is arriving
+		}
+		pricePages.add(menu);
+		Slot next = pricePages.size() < AH_PAGES ? nextPageArrow(mc, screen) : null;
+		if (next == null || mc.gameMode == null) {
+			finishPriceCheck(mc);
+			return;
+		}
+		priceSeen = menu;
+		priceClickTicks = 0;
+		priceChangeTicks = 0;
+		mc.gui.hud.setOverlayMessage(say("Checking page " + (pricePages.size() + 1) + "..."), false);
+		mc.gameMode.handleContainerInput(screen.getMenu().containerId, next.index, 0, ContainerInput.PICKUP, mc.player);
+	}
+
+	private static final Pattern NEXT_PAGE = Pattern.compile("(?i)next|forward|scroll ?down|page ?down|\\bdown\\b|[→▶►»▼⬇↓⏩]");
+	private static final Pattern NOT_NEXT = Pattern.compile("(?i)back|prev|previous|\\bup\\b|close|exit|refresh|sort|filter|search|category|[←◀◄«▲⬆↑⏪]");
+
+	/**
+	 * The next-page / scroll-down arrow of the open menu, or null. To be safe it must be named like a page arrow
+	 * and sit in the menu's bottom row or right-hand column, where the navigation buttons are, never among the listings.
+	 */
+	private static Slot nextPageArrow(Minecraft mc, AbstractContainerScreen<?> screen) {
+		List<Slot> own = new ArrayList<>();
+		for (Slot slot : screen.getMenu().slots) if (slot.container != mc.player.getInventory()) own.add(slot);
+		int size = own.size();
+		for (int i = 0; i < size; i++) {
+			Slot slot = own.get(i);
+			if (!slot.hasItem()) continue;
+			boolean navigationSpot = i >= size - 9 || (size % 9 == 0 && i % 9 == 8);
+			if (!navigationSpot) continue;
+			String name = slot.getItem().getHoverName().getString();
+			if (NEXT_PAGE.matcher(name).find() && !NOT_NEXT.matcher(name).find()) return slot;
+		}
+		return null;
+	}
+
+	private static boolean looksLikeBuyScreen(String title) {
+		return title.matches("(?is).*\\b(confirm|purchase|buy|checkout)\\b.*");
+	}
+
+	private void cancelPriceCheck(Minecraft mc, String message) {
+		companion.setThinking(false);
+		chat(mc, say(message));
 		priceItem = null;
-		if (bridge.isBusy()) return;
+		pricePages.clear();
+	}
+
+	private void finishPriceCheck(Minecraft mc) {
+		String item = priceItem;
+		List<String> pages = new ArrayList<>(pricePages);
+		priceItem = null;
+		pricePages.clear();
+		if (pages.isEmpty() || bridge.isBusy()) {
+			companion.setThinking(false);
+			return;
+		}
+		StringBuilder q = new StringBuilder("(Price check, not typed by the player.) I opened the auction house searched for \"" + item + "\" and read "
+				+ pages.size() + (pages.size() == 1 ? " page" : " pages") + ", shown below. Only count listings that really are " + item + ". "
+				+ "For every listing work out the price for ONE item (price divided by amount). Then tell the player in 2 to 4 short sentences: "
+				+ "the cheapest and the usual price for 1, and what 64 would cost: the cheapest stack of 64 if there is one, compared with 64 times the cheapest single price, "
+				+ "and which is the better deal. ");
+		if (config.webAccess) q.append("Also look up on donut.build or donut.coflnet.com what ").append(item)
+				.append(" sells for on DonutSMP and say whether the AH price is cheap or expensive compared with that. ");
+		q.append("Save the prices for 1 and 64 with [[REMEMBER:]]. Don't use AH, ORDERS, PRICE or COMMAND tags.\n\n");
+		for (int i = 0; i < pages.size(); i++) q.append("[Auction house page ").append(i + 1).append("]\n").append(pages.get(i)).append('\n');
 		followUp = true;
-		send(mc, "(Price check, not typed by the player.) The auction house is open, searched for \"" + item + "\". Using the listings in the open menu, tell the player "
-				+ "the cheapest price and the usual price for ONE " + item + " (divide stack prices by the amount), in 1 to 3 sentences. "
-				+ (config.webAccess ? "Also look up on donut.build or donut.coflnet.com what " + item + " sells for on DonutSMP and say whether the AH price is cheap or expensive compared with that. " : "")
-				+ "Save the prices with [[REMEMBER:]]. Don't use AH, ORDERS, PRICE or COMMAND tags.", false);
+		send(mc, q.toString(), false);
 	}
 
 	private boolean recording;
@@ -489,7 +590,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			prompt.append("[Installed mods]\n").append(GameContext.describeMods()).append("\n\n");
 			String commands = config.suggestCommands ? GameContext.describeCommands(mc) : null;
 			if (commands != null) prompt.append("[Commands this server allows]\n").append(commands).append("\n\n");
-			String menu = GameContext.describeMenu(mc);
+			String menu = followUp ? null : GameContext.describeMenu(mc);
 			if (menu != null) prompt.append("[Open menu: what the player is looking at]\n").append(menu).append('\n');
 		}
 		if (config.sendRecentChat) {
@@ -573,6 +674,8 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 						priceItem = value.replaceAll("[^A-Za-z0-9 _'\\-]", "").strip();
 						priceWaitTicks = 100;
 						priceLoadTicks = 0;
+						priceSeen = null;
+						pricePages.clear();
 						companion.setThinking(true);
 					}
 				}
@@ -625,14 +728,14 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		String name = parts[0];
 		switch (kind) {
 			case "WAYPOINT_ADD" -> {
-				BlockPos pos = parts.length > 1 ? Waypoints.parsePos(parts[1]) : null;
-				if (pos == null) pos = markedBlock(mc);
+				Waypoints.Shape shape = parts.length > 1 ? Waypoints.parseShape(parts[1]) : null;
+				if (shape == null) shape = Waypoints.Shape.single(markedBlock(mc));
 				String color = parts.length > 2 ? parts[2].toLowerCase(Locale.ROOT) : null;
-				return waypoints.add(mc, name, pos, color);
+				return waypoints.add(mc, name, shape, color);
 			}
 			case "WAYPOINT_EDIT" -> {
 				String newName = parts.length > 1 && !parts[1].equals("-") ? parts[1] : null;
-				BlockPos pos = parts.length > 2 && !parts[2].equals("-") ? Waypoints.parsePos(parts[2]) : null;
+				Waypoints.Shape pos = parts.length > 2 && !parts[2].equals("-") ? Waypoints.parseShape(parts[2]) : null;
 				String color = parts.length > 3 && !parts[3].equals("-") ? parts[3].toLowerCase(Locale.ROOT) : null;
 				return waypoints.edit(mc, name, newName, pos, color);
 			}

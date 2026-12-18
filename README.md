@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.8.1.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.8.1.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.9.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.9.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.8.1.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.9.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -53,6 +53,8 @@ Claude only ever advises, except opening the AH or orders when you ask. It never
 
 ## Waypoints
 
+One waypoint can cover more than one block. Ask "mark my farm from 90 63 190 to 110 63 210" for an area (each side up to 64 blocks), or "mark the spawners at 50 20 50, 52 20 50 and 54 20 50" for several separate blocks (up to 33).
+
 - **Ask Claude:** "mark this spawner as skeleton spawner, make it red", "save here as base", "rename base to home", "delete the old farm waypoint", "how far is home and which way?".
 - **Or use commands:** `/claude waypoint add <name>` marks the block you're looking at (or the one you're standing on), plus `/claude waypoint delete|hide|show <name>` and `/claude waypoints` to list them.
 - Each waypoint **highlights its block** with a coloured outline and a label with its name and distance, visible through walls. When it's too far to draw, the label floats in its direction.
@@ -63,9 +65,10 @@ Claude only ever advises, except opening the AH or orders when you ask. It never
 Ask "how much is an elytra worth?" and Claude:
 
 1. Opens `/ah elytra`, waits for it to load and reads every listing
-2. Tells you the cheapest price and the usual price for one item (stack prices are divided)
-3. If **Web access** is on in settings, it also looks up what the item is worth on DonutSMP (the price trackers donut.build and donut.coflnet.com) and tells you if the AH price is cheap or expensive
-4. Saves the prices in its notebook, so next time it knows
+2. Clicks the next-page arrow to read up to 4 pages. It only ever clicks the page arrow, and it stops if a buy screen shows up
+3. Works out the price for **1 item and for 64**: the cheapest stack of 64 compared with buying 64 singles, and which is the better deal
+4. If **Web access** is on in settings, it also looks up what the item is worth on DonutSMP (the price trackers donut.build and donut.coflnet.com) and tells you if the AH price is cheap or expensive
+5. Saves the prices in its notebook, so next time it knows
 
 Price checks only read. They never buy or sell anything. Close the AH or type `/claude stop` to cancel.
 
@@ -97,6 +100,7 @@ Claude can also **suggest a command**, like "take me home" → `/home base`. It 
 | Command | What it does |
 |---|---|
 | `@claude <message>` / `@c <message>` / `/claude <message>` | Ask Claude |
+| `/claude` | Talk mode on/off: everything you type in chat goes to Claude, not the server |
 | **B** key (hold) | Talk to Claude: hold while you speak, let go to send |
 | **J** key | Show or hide the companion |
 | `/claude voice on\|off` | Read replies aloud |
