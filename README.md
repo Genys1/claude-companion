@@ -4,18 +4,18 @@ A client-side mod that puts Claude in your game:
 
 - **Private chat:** type `@claude <message>` (or `@c <message>`, or `/claude <message>`). The message never goes to the server, and only you see the answer.
 - **It sees your game:** each question includes your position, health, food, inventory, what you're looking at, nearby mobs, the time and weather, the last few chat lines, and a screenshot of your screen.
-- **Voice:** Claude's replies are read aloud by the Windows voice. Press **B** and say one sentence to talk to Claude (push-to-talk).
+- **Voice:** Claude answers out loud in a natural-sounding voice (Piper). **Hold B** while you talk and let go to send; Whisper turns your speech into text. Both run on your PC, so your voice never leaves your computer.
 - **Companion:** a small floating Allay named "Claude" follows you around. Only you can see it. Press **J** to show or hide it.
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.2.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.2.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.3.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.3.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.2.0.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.3.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -39,12 +39,21 @@ Press **Esc** and click the orange **sparkle button** next to "Options..." (or t
 - **Edit personality:** opens `CLAUDE.md` in Notepad
 - **Stop talking:** stops the voice and cancels a question
 
+## Voice
+
+- The first time Claude speaks, the mod downloads the voice program and the voice you picked (about 80 MB). The first time you hold **B**, it downloads Whisper and its speech model (about 150 MB, or 490 MB for "Accurate"). Progress shows above your hotbar. After that it's instant and works offline.
+- Until a download finishes, Claude uses the Windows voice.
+- Pick a voice in the settings menu: six natural voices (US and UK), or any Windows voice. Use **Test voice** to hear it.
+- **Hearing: Whisper / Windows** switches between Whisper (hold B) and the older Windows recognizer (press B, say one sentence). **Whisper: Fast / Accurate** picks the speech model.
+- If the microphone doesn't work: Windows Settings → Privacy & security → Microphone → turn on "Let desktop apps access your microphone".
+- If Whisper says a DLL is missing, install the "Microsoft Visual C++ Redistributable (x64)" from Microsoft.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `@claude <message>` / `@c <message>` / `/claude <message>` | Ask Claude |
-| **B** key | Push-to-talk: say one sentence |
+| **B** key (hold) | Talk to Claude: hold while you speak, let go to send |
 | **J** key | Show or hide the companion |
 | `/claude voice on\|off` | Read replies aloud |
 | `/claude screen on\|off` | Send a screenshot with each question |
@@ -69,7 +78,6 @@ You can change both keys in Options → Controls → Key Binds → Claude Compan
 - Each question takes a few seconds, because it starts Claude Code in the background. One conversation lasts until you close Minecraft.
 - Claude can only look and talk. Claude Code is started with only the Read tool, so it can't run commands, change files or control your character.
 - Your game info, the screenshot and recent chat (including other players' messages) are sent to Anthropic, the same as anything else you send Claude. Use `/claude screen off` and `/claude chat off` if you don't want that.
-- Push-to-talk uses Windows' built-in speech recognition. If it fails, install an English speech language in Settings → Time & language → Speech.
 - Nothing is sent to the server: the companion is never clicked or attacked, and `@claude` messages are stopped before they are sent. Still, every server has its own rules about client mods, so check DonutSMP's rules.
 
 ## Building from source

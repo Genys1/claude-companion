@@ -66,7 +66,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		workDir = FabricLoader.getInstance().getGameDir().resolve("claude-companion");
 		ClaudeBridge.writeDefaultInstructions(workDir);
 		bridge = new ClaudeBridge(config, workDir);
-		voice = new Voice(config);
+		voice = new Voice(config, msg -> {
+			Minecraft mc = Minecraft.getInstance();
+			mc.execute(() -> mc.gui.hud.setOverlayMessage(say(msg), false));
+		});
 
 		KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(MOD_ID, "main"));
 		talkKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.claude-companion.talk", InputConstants.KEY_B, category));
@@ -195,7 +198,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private int help(CommandContext<FabricClientCommandSource> c) {
 		String key = talkKey.getTranslatedKeyMessage().getString();
 		c.getSource().sendFeedback(say("Talk to me by typing  @claude <message>  in chat, or press "
-				+ key + " to speak. Only you see my replies: nothing goes to the server. "
+				+ key + " to speak (hold it while you talk). Only you see my replies: nothing goes to the server. "
 				+ "Settings: the Claude button in the pause menu, or /claude settings. /claude stop stops me talking."));
 		return 1;
 	}
@@ -213,8 +216,22 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			config.save();
 			mc.gui.hud.setOverlayMessage(say("Companion " + (config.showCompanion ? "shown" : "hidden")), false);
 		}
-		while (talkKey.consumeClick()) {
-			startListening(mc);
+		if (voice.usesWhisper()) {
+			// Hold to talk: record while the key is down, send when it's let go.
+			while (talkKey.consumeClick()) {
+				// presses are handled through isDown below
+			}
+			boolean down = talkKey.isDown() && mc.gui.screen() == null;
+			if (down && !recording) {
+				recording = startRecording(mc);
+			} else if (!down && recording) {
+				recording = false;
+				stopRecording(mc);
+			}
+		} else {
+			while (talkKey.consumeClick()) {
+				startListening(mc);
+			}
 		}
 
 		if (pendingQuestion != null && --pendingTicks <= 0) {
@@ -222,6 +239,30 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			pendingQuestion = null;
 			send(mc, q);
 		}
+	}
+
+	private boolean recording;
+
+	private boolean startRecording(Minecraft mc) {
+		if (mc.player == null) return false;
+		if (bridge.isBusy() || pendingQuestion != null) {
+			mc.gui.hud.setOverlayMessage(say("Still thinking about your last message..."), false);
+			return false;
+		}
+		boolean ok = voice.startRecording(err -> mc.execute(() -> chat(mc, error(err))));
+		if (ok) mc.gui.hud.setOverlayMessage(say("Listening... let go of " + talkKey.getTranslatedKeyMessage().getString() + " when you're done"), false);
+		return ok;
+	}
+
+	private void stopRecording(Minecraft mc) {
+		mc.gui.hud.setOverlayMessage(say("Working out what you said..."), false);
+		voice.stopRecording(text -> mc.execute(() -> {
+			if (text.isBlank()) {
+				mc.gui.hud.setOverlayMessage(say("I didn't catch that. Hold " + talkKey.getTranslatedKeyMessage().getString() + " while you talk."), false);
+			} else {
+				ask(text);
+			}
+		}), err -> mc.execute(() -> chat(mc, error(err))));
 	}
 
 	private void startListening(Minecraft mc) {
@@ -236,7 +277,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			return;
 		}
 		mc.gui.hud.setOverlayMessage(say("Listening... say one sentence"), false);
-		voice.listen(text -> mc.execute(() -> {
+		voice.listenWithWindows(text -> mc.execute(() -> {
 			if (text.isBlank()) {
 				mc.gui.hud.setOverlayMessage(say("I didn't catch that. Press " + talkKey.getTranslatedKeyMessage().getString() + " and try again."), false);
 			} else {

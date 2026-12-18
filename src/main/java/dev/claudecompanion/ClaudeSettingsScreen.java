@@ -14,7 +14,6 @@ import net.minecraft.network.chat.Component;
 
 /** Claude's settings, opened from the button in the pause menu. */
 public final class ClaudeSettingsScreen extends Screen {
-	private static final String DEFAULT_VOICE = "";
 	/** Installed Windows voices, looked up once per game launch. */
 	private static List<String> voices;
 	private static boolean lookingUpVoices;
@@ -36,7 +35,7 @@ public final class ClaudeSettingsScreen extends Screen {
 	protected void init() {
 		if (voices == null && !lookingUpVoices) {
 			lookingUpVoices = true;
-			Voice.listVoices(found -> minecraft.execute(() -> {
+			Voice.listWindowsVoices(found -> minecraft.execute(() -> {
 				voices = found;
 				lookingUpVoices = false;
 				if (minecraft.gui.screen() == this) rebuildWidgets();
@@ -47,7 +46,7 @@ public final class ClaudeSettingsScreen extends Screen {
 		int gap = 10;
 		int left = width / 2 - w - gap / 2;
 		int right = width / 2 + gap / 2;
-		int y = Math.max(32, height / 2 - 80);
+		int y = Math.max(32, height / 2 - 92);
 		int row = 24;
 
 		// Left column: voice.
@@ -85,17 +84,17 @@ public final class ClaudeSettingsScreen extends Screen {
 			}
 		});
 
-		List<String> choices = new ArrayList<>();
-		choices.add(DEFAULT_VOICE);
-		if (voices != null) choices.addAll(voices);
+		List<String> choices = new ArrayList<>(Voice.voiceChoices(voices));
 		if (!choices.contains(config.voiceName)) choices.add(config.voiceName);
-		CycleButton<String> voicePicker = addRenderableWidget(CycleButton.<String>builder(ClaudeSettingsScreen::voiceLabel, config.voiceName)
+		CycleButton<String> voicePicker = addRenderableWidget(CycleButton.<String>builder(v -> Component.literal(Voice.voiceLabel(v)), config.voiceName)
 				.withValues(choices)
 				.create(left, y + row * 3, w, 20, Component.literal("Voice"), (b, v) -> {
 					config.voiceName = v;
 					config.save();
 				}));
-		if (voices == null) voicePicker.setTooltip(Tooltip.create(Component.literal("Looking up the voices installed on your PC...")));
+		voicePicker.setTooltip(Tooltip.create(Component.literal(
+				"Natural voices sound much more human. Each one downloads once (about 60 MB) the first time it speaks."
+						+ (voices == null ? " Looking up your Windows voices..." : ""))));
 
 		addRenderableWidget(Button.builder(Component.literal("Test voice"), b -> {
 			config.save();
@@ -127,14 +126,23 @@ public final class ClaudeSettingsScreen extends Screen {
 			onStop.run();
 		}).bounds(right, y + row * 4, w, 20).build());
 
-		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
-				.bounds(width / 2 - 100, y + row * 5 + 12, 200, 20).build());
-	}
+		addRenderableWidget(CycleButton.<String>builder(v -> Component.literal(v.equals("windows") ? "Windows (old)" : "Whisper"), config.speechEngine.equalsIgnoreCase("windows") ? "windows" : "whisper")
+				.withValues("whisper", "windows")
+				.create(left, y + row * 5, w, 20, Component.literal("Hearing"), (b, v) -> {
+					config.speechEngine = v;
+					config.save();
+				})).setTooltip(Tooltip.create(Component.literal(
+						"Whisper: hold the talk key while you speak, let go to send. Much more accurate, runs on your PC, downloads once. Windows: the older built-in recognizer.")));
+		addRenderableWidget(CycleButton.<String>builder(v -> Component.literal(v.equals("small.en") ? "Accurate" : "Fast"), "small.en".equals(config.whisperModel) ? "small.en" : "base.en")
+				.withValues("base.en", "small.en")
+				.create(right, y + row * 5, w, 20, Component.literal("Whisper"), (b, v) -> {
+					config.whisperModel = v;
+					config.save();
+				})).setTooltip(Tooltip.create(Component.literal(
+						"Fast: 150 MB download, answers quickly. Accurate: 490 MB, understands you better but takes a few seconds longer.")));
 
-	private static Component voiceLabel(String name) {
-		if (name == null || name.isEmpty()) return Component.literal("Default");
-		String n = name.replaceFirst("^Microsoft ", "").replaceFirst(" Desktop$", "");
-		return Component.literal(n);
+		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
+				.bounds(width / 2 - 100, y + row * 6 + 8, 200, 20).build());
 	}
 
 	private void openPersonality() {
@@ -153,7 +161,7 @@ public final class ClaudeSettingsScreen extends Screen {
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor g) {
 		super.extractRenderState(g);
-		g.centeredText(font, title, width / 2, Math.max(32, height / 2 - 80) - 18, 0xFFFFFFFF);
+		g.centeredText(font, title, width / 2, Math.max(32, height / 2 - 92) - 18, 0xFFFFFFFF);
 	}
 
 	@Override

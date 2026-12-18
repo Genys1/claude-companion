@@ -17,7 +17,7 @@ public final class Config {
 	/** Read Claude's replies aloud with the Windows voice. */
 	public boolean voiceReplies = true;
 	/** Optional Windows voice name, e.g. "Microsoft Zira Desktop" (empty = default voice). */
-	public String voiceName = "";
+	public String voiceName = Voice.DEFAULT_VOICE;
 	/** Voice volume from 0 to 100. */
 	public int voiceVolume = 100;
 	/** Speech rate from -10 (slow) to 10 (fast). */
@@ -30,6 +30,10 @@ public final class Config {
 	public boolean showCompanion = true;
 	/** Language for push-to-talk speech recognition, e.g. en-US (empty = Windows default). */
 	public String speechLanguage = "";
+	/** "whisper" (accurate, hold the key while talking) or "windows" (older built-in recognizer). */
+	public String speechEngine = "whisper";
+	/** Whisper model: base.en (fast) or small.en (more accurate, slower, bigger download). */
+	public String whisperModel = "base.en";
 	/** Seconds to wait for Claude before giving up. */
 	public int timeoutSeconds = 120;
 
@@ -56,6 +60,13 @@ public final class Config {
 			c.showCompanion = bool(p, "showCompanion", c.showCompanion);
 			c.speechLanguage = p.getProperty("speechLanguage", c.speechLanguage).trim();
 			c.timeoutSeconds = integer(p, "timeoutSeconds", c.timeoutSeconds);
+			c.speechEngine = p.getProperty("speechEngine", c.speechEngine).trim();
+			c.whisperModel = p.getProperty("whisperModel", c.whisperModel).trim();
+			if (integer(p, "settingsVersion", 1) < 2) {
+				// Before 0.3.0 there were only Windows voices: move to the natural voice.
+				if (c.voiceName.isBlank()) c.voiceName = Voice.DEFAULT_VOICE;
+				else if (!c.voiceName.startsWith(Voice.PIPER_PREFIX) && !c.voiceName.startsWith(Voice.WINDOWS_PREFIX)) c.voiceName = Voice.WINDOWS_PREFIX + c.voiceName;
+			}
 		}
 		c.save();
 		return c;
@@ -74,6 +85,9 @@ public final class Config {
 		p.setProperty("showCompanion", Boolean.toString(showCompanion));
 		p.setProperty("speechLanguage", speechLanguage);
 		p.setProperty("timeoutSeconds", Integer.toString(timeoutSeconds));
+		p.setProperty("speechEngine", speechEngine);
+		p.setProperty("whisperModel", whisperModel);
+		p.setProperty("settingsVersion", "2");
 		try {
 			Files.createDirectories(file.getParent());
 			try (Writer w = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
