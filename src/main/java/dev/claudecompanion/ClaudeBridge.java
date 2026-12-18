@@ -25,7 +25,7 @@ public final class ClaudeBridge {
 
 	private final Config config;
 	private final Path workDir;
-	private final String sessionId = UUID.randomUUID().toString();
+	private String sessionId = UUID.randomUUID().toString();
 	private boolean sessionStarted = false;
 	private volatile boolean busy = false;
 	private volatile Process current;
@@ -50,9 +50,18 @@ public final class ClaudeBridge {
 		busy = true;
 		CompletableFuture.runAsync(() -> {
 			try {
-				String reply = run(prompt, sessionStarted);
-				if (reply == null && sessionStarted) {
-					// The saved conversation could not be resumed: start a fresh one.
+				String reply;
+				try {
+					reply = run(prompt, sessionStarted);
+				} catch (Exception e) {
+					// An earlier failed try (e.g. before signing in) can already have created
+					// this conversation: carry on with it instead of creating it again.
+					if (sessionStarted || e.getMessage() == null || !e.getMessage().contains("already in use")) throw e;
+					reply = run(prompt, true);
+				}
+				if (reply == null) {
+					// The conversation could not be resumed: start a fresh one with a new id.
+					sessionId = UUID.randomUUID().toString();
 					reply = run(prompt, false);
 				}
 				if (reply == null || reply.isBlank()) {
