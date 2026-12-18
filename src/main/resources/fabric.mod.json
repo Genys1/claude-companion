@@ -1,0 +1,19 @@
+{
+	"schemaVersion": 1,
+	"id": "claude-companion",
+	"version": "${version}",
+	"name": "Claude Companion",
+	"description": "A client-side Claude companion: private @claude chat, game info and screenshots, voice replies and push-to-talk. Uses Claude Code on your PC (your Claude subscription). Nothing is sent to the server.",
+	"authors": ["You"],
+	"license": "All-Rights-Reserved",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["dev.claudecompanion.ClaudeCompanionClient"]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
