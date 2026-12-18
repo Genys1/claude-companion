@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.5.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.5.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.6.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.6.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.5.0.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.6.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -51,6 +51,13 @@ Press **Esc** and click the orange **sparkle button** next to "Options..." (or t
 
 Claude only ever advises, except opening the AH or orders when you ask. It never plays, clicks, buys or warns you about players automatically.
 
+## Waypoints
+
+- **Ask Claude:** "mark this spawner as skeleton spawner, make it red", "save here as base", "rename base to home", "delete the old farm waypoint", "how far is home and which way?".
+- **Or use commands:** `/claude waypoint add <name>` marks the block you're looking at (or the one you're standing on), plus `/claude waypoint delete|hide|show <name>` and `/claude waypoints` to list them.
+- Each waypoint **highlights its block** with a coloured outline and a label with its name and distance, visible through walls. When it's too far to draw, the label floats in its direction.
+- Waypoints are saved per server and per singleplayer world, in `claude-companion/waypoints/`. Turn the highlights off with **Waypoints** in settings.
+
 ## Voice
 
 - The first time Claude speaks, the mod downloads the voice program and the voice you picked (about 80 MB). The first time you hold **B**, it downloads Whisper and its speech model (about 150 MB, or 490 MB for "Accurate"). Progress shows above your hotbar. After that it's instant and works offline.
@@ -71,6 +78,9 @@ Claude only ever advises, except opening the AH or orders when you ask. It never
 | `/claude screen on\|off` | Send a screenshot with each question |
 | `/claude chat on\|off` | Send the last few chat lines with each question |
 | `/claude companion on\|off` | Show or hide the companion |
+| `/claude waypoint add <name>` | Waypoint on the block you look at |
+| `/claude waypoint delete/hide/show <name>` | Change a waypoint |
+| `/claude waypoints` | List waypoints with distance and direction |
 | `/claude kit` | Rate your PvP kit |
 | `/claude memory` | Open Claude's notebook |
 | `/claude settings` | Open the settings menu |

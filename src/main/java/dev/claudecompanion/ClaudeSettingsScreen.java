@@ -164,8 +164,13 @@ public final class ClaudeSettingsScreen extends Screen {
 				.bounds(right, y + row * 7, w, 20)
 				.tooltip(Component.literal("Claude's notebook of prices, trades and things you asked it to remember."))
 				.build());
+		addRenderableWidget(CycleButton.onOffBuilder(config.showWaypoints)
+				.create(left, y + row * 8, w, 20, Component.literal("Waypoints"), (b, v) -> {
+					config.showWaypoints = v;
+					config.save();
+				})).setTooltip(Tooltip.create(Component.literal("Show waypoint highlights in the world. Ask Claude to add, change or delete waypoints, or use /claude waypoint add <name>.")));
 		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
-				.bounds(width / 2 - 100, y + row * 8 + 6, 200, 20).build());
+				.bounds(right, y + row * 8, w, 20).build());
 	}
 
 	private void openPersonality() {
@@ -188,7 +193,7 @@ public final class ClaudeSettingsScreen extends Screen {
 	}
 
 	private int topY() {
-		return Math.max(24, height / 2 - 104);
+		return Math.max(24, height / 2 - 108);
 	}
 
 	@Override

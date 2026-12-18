@@ -25,6 +25,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
@@ -33,6 +34,9 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.SpriteIconButton;
 import net.minecraft.client.gui.components.Tooltip;
@@ -60,6 +64,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	private boolean openSettingsNextTick;
 	private Memory memory;
+	private Waypoints waypoints;
 
 	/** The talk key is held while a menu (auction house, chest...) is open. */
 	private boolean menuTalkDown;
@@ -69,13 +74,16 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private long lastDeathTip;
 
 	/** Tags Claude can put in a reply; the mod acts on them and hides them. */
-	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS)\\s*:\\s*(.*?)\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS|WAYPOINT_ADD|WAYPOINT_EDIT|WAYPOINT_DELETE)\\s*:\\s*(.*?)\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 	private static final String RULES = """
 			[How to reply]
 			Plain text, 1 to 3 short sentences: it's shown in chat and read aloud. You may add these tags; the mod acts on them and hides them:
 			[[REMEMBER: note]] adds a line to your notebook. Save useful prices you see (item, price, where: auction house, orders, chat), trades the player makes, and anything they ask you to remember. Keep notes short, don't write the date (it's added for you) and don't repeat notes already in the notebook.
 			[[FORGET: words]] deletes notebook lines containing those words, when something is outdated or the player asks.
 			[[AH: item]] opens the auction house searched for an item. [[ORDERS: item]] opens buy orders for an item. Use one of these only when the player asks to open, check or search the auction house, orders or prices of an item. At most one per reply, with a short plain item name like "diamond sword".
+			[[WAYPOINT_ADD: name | x y z | color]] saves a waypoint that highlights that block. For "here" or "this spot" use the block under the player (their y minus 1); for "this block", "that spawner" and so on use the block they're looking at. Color is optional: red, orange, yellow, green, aqua, blue, purple, pink, white.
+			[[WAYPOINT_EDIT: name | new name | x y z | color]] changes a waypoint; write - for parts that stay the same.
+			[[WAYPOINT_DELETE: name]] deletes a waypoint. Only add, edit or delete waypoints when the player asks.
 			Answer what the player asked; don't bring up other things unless they matter right now. Help the player make money and win PvP fights with advice when asked. Never suggest cheats, macros, dupes, alts for exploits or anything against server rules.
 
 			""";
@@ -90,6 +98,13 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		workDir = FabricLoader.getInstance().getGameDir().resolve("claude-companion");
 		ClaudeBridge.writeDefaultInstructions(workDir);
 		memory = new Memory(workDir);
+		waypoints = new Waypoints(workDir, config);
+		// Waypoint highlights are drawn with the game's own in-world drawing ("gizmos"), every frame.
+		LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> {
+			try (var collecting = ctx.levelRenderer().collectPerFrameRenderThreadGizmos()) {
+				waypoints.draw(Minecraft.getInstance());
+			}
+		});
 		bridge = new ClaudeBridge(config, workDir);
 		voice = new Voice(config, msg -> {
 			Minecraft mc = Minecraft.getInstance();
@@ -206,6 +221,30 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					ask("Rate my PvP kit: armor, enchantments, weapon, totems, pearls, food and potions. What's the single most important upgrade?");
 					return 1;
 				}))
+				.then(ClientCommands.literal("waypoints").executes(c -> {
+					Minecraft mc = Minecraft.getInstance();
+					String list = waypoints.describe(mc);
+					c.getSource().sendFeedback(say("Waypoints here:\n" + list.strip()));
+					return 1;
+				}))
+				.then(ClientCommands.literal("waypoint")
+						.then(ClientCommands.literal("add").then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(c -> {
+							Minecraft mc = Minecraft.getInstance();
+							c.getSource().sendFeedback(say(waypoints.add(mc, StringArgumentType.getString(c, "name"), markedBlock(mc), null)));
+							return 1;
+						})))
+						.then(ClientCommands.literal("delete").then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(c -> {
+							c.getSource().sendFeedback(say(waypoints.delete(Minecraft.getInstance(), StringArgumentType.getString(c, "name"))));
+							return 1;
+						})))
+						.then(ClientCommands.literal("hide").then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(c -> {
+							c.getSource().sendFeedback(say(waypoints.setVisible(Minecraft.getInstance(), StringArgumentType.getString(c, "name"), false)));
+							return 1;
+						})))
+						.then(ClientCommands.literal("show").then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(c -> {
+							c.getSource().sendFeedback(say(waypoints.setVisible(Minecraft.getInstance(), StringArgumentType.getString(c, "name"), true)));
+							return 1;
+						}))))
 				.then(ClientCommands.literal("memory").executes(c -> {
 					openFile(memory.file());
 					return 1;
@@ -244,7 +283,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		String key = talkKey.getTranslatedKeyMessage().getString();
 		c.getSource().sendFeedback(say("Talk to me by typing  @claude <message>  in chat, or press "
 				+ key + " to speak (hold it while you talk). Only you see my replies: nothing goes to the server. "
-				+ "Hold " + key + " in the auction house or a shop to ask about it. /claude kit rates your PvP kit, /claude memory opens my notebook, /claude settings opens settings, /claude stop stops me."));
+				+ "Hold " + key + " in the auction house or a shop to ask about it. /claude waypoint add <name> marks the block you look at, /claude waypoints lists them, /claude kit rates your PvP kit, /claude memory opens my notebook, /claude settings opens settings, /claude stop stops me."));
 		return 1;
 	}
 
@@ -381,6 +420,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			prompt.append("[Game info at the moment of death]\n").append(deathSnapshot).append('\n');
 		} else {
 			prompt.append("[Game info]\n").append(GameContext.describe(mc)).append('\n');
+			prompt.append("[Waypoints on this server]\n").append(waypoints.describe(mc)).append('\n');
 			String menu = GameContext.describeMenu(mc);
 			if (menu != null) prompt.append("[Open menu: what the player is looking at]\n").append(menu).append('\n');
 		}
@@ -456,6 +496,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 						opened = openMarket(mc, kind.equals("AH") ? config.ahCommand : config.ordersCommand, value);
 					}
 				}
+				case "WAYPOINT_ADD", "WAYPOINT_EDIT", "WAYPOINT_DELETE" -> chat(mc, say(waypointTag(mc, kind, value)));
 				default -> { }
 			}
 		}
@@ -466,6 +507,36 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		text = text.replaceAll("\\[([^\\]]+)\\]\\((https?://[^)]+)\\)", "$1"); // [name](link) -> name
 		text = text.replace("`", "");
 		return text.replaceAll("[ \\t]{2,}", " ").strip();
+	}
+
+	/** Carries out a waypoint tag from Claude and returns what happened. */
+	private String waypointTag(Minecraft mc, String kind, String value) {
+		String[] parts = value.split("\\|", -1);
+		for (int i = 0; i < parts.length; i++) parts[i] = parts[i].strip();
+		String name = parts[0];
+		switch (kind) {
+			case "WAYPOINT_ADD" -> {
+				BlockPos pos = parts.length > 1 ? Waypoints.parsePos(parts[1]) : null;
+				if (pos == null) pos = markedBlock(mc);
+				String color = parts.length > 2 ? parts[2].toLowerCase(Locale.ROOT) : null;
+				return waypoints.add(mc, name, pos, color);
+			}
+			case "WAYPOINT_EDIT" -> {
+				String newName = parts.length > 1 && !parts[1].equals("-") ? parts[1] : null;
+				BlockPos pos = parts.length > 2 && !parts[2].equals("-") ? Waypoints.parsePos(parts[2]) : null;
+				String color = parts.length > 3 && !parts[3].equals("-") ? parts[3].toLowerCase(Locale.ROOT) : null;
+				return waypoints.edit(mc, name, newName, pos, color);
+			}
+			default -> {
+				return waypoints.delete(mc, name);
+			}
+		}
+	}
+
+	/** The block you're looking at (within reach), or else the block you're standing on. */
+	private static BlockPos markedBlock(Minecraft mc) {
+		if (mc.hitResult instanceof BlockHitResult bh && mc.hitResult.getType() == HitResult.Type.BLOCK) return bh.getBlockPos();
+		return mc.player == null ? BlockPos.ZERO : mc.player.blockPosition().below();
 	}
 
 	/** Runs the auction house / orders command for an item, if the item name is plain text. */
