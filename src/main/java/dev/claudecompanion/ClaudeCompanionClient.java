@@ -109,7 +109,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			[[REMEMBER: note]] adds a line to your notebook. Save useful prices you see (item, price, where: auction house, orders, chat), trades the player makes, and anything they ask you to remember. Keep notes short, don't write the date (it's added for you) and don't repeat notes already in the notebook.
 			[[FORGET: words]] deletes notebook lines containing those words, when something is outdated or the player asks.
 			[[AH: item]] opens the auction house searched for an item. [[ORDERS: item]] opens buy orders for an item. Use one of these only when the player asks to open, check or search the auction house, orders or prices of an item. At most one per reply, with a short plain item name like "diamond sword".
-			[[PRICE: item]] checks prices: the mod opens the auction house for that item, waits for it to load and asks you again with every listing, so you can give the real price. Use it when the player asks what something is worth, sells for or costs, unless they're already looking at the auction house for it. Don't also use [[AH:]] in that reply; just say you're checking.
+			[[PRICE: item]] or [[PRICE: item, item, item]] checks prices of up to 3 items: the mod stops the player, opens the auction house and the buy orders for each item in turn, reads them and asks you again with everything, so you can give real prices. Use it when the player asks what something is worth, sells for or costs, unless they're already looking at the auction house for it. Don't also use [[AH:]] in that reply; just say you're checking.
 			[[WAYPOINT_ADD: name | x y z | color]] saves a waypoint that highlights that block. One waypoint can also cover several blocks: "x y z to x y z" highlights a whole area (corner to corner, each side at most 64 blocks), and "x y z; x y z; x y z" highlights a few separate blocks (up to 33), e.g. a farm, a base outline or a group of spawners. For "here" or "this spot" use the block under the player (their y minus 1); for "this block", "that spawner" and so on use the block they're looking at. Color is optional: red, orange, yellow, green, aqua, blue, purple, pink, white.
 			[[WAYPOINT_EDIT: name | new name | x y z | color]] changes a waypoint; write - for parts that stay the same.
 			[[WAYPOINT_DELETE: name]] deletes a waypoint. Only add, edit or delete waypoints when the player asks.
@@ -120,17 +120,36 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 			""";
 
-	/** Price check: the item whose auction house page we're waiting for, and how long we still wait. */
+	/**
+	 * Price check: a queue of jobs (item + auction house or buy orders). For each job the mod stops you,
+	 * opens the menu, reads a few pages, closes it, waits a moment and goes on; then Claude gets everything at once.
+	 */
+	private record PriceJob(String item, boolean orders) {
+	}
+	private final java.util.ArrayDeque<PriceJob> priceJobs = new java.util.ArrayDeque<>();
+	private final List<String> priceResults = new ArrayList<>();
+	private final List<String> priceItems = new ArrayList<>();
+	private PriceJob priceJob;
+	/** 0 = stopping you, 1 = menu opening / reading, 2 = short pause before the next job. */
+	private int pricePhase;
+	private int pricePhaseTicks;
+	/** Kept for the "is a price check running?" checks elsewhere: the current item, or null. */
 	private String priceItem;
 	private int priceWaitTicks;
 	private int priceLoadTicks;
-	/** How many auction house pages a price check reads, clicking the next-page arrow in between. */
-	private static final int AH_PAGES = 4;
 	private final List<String> pricePages = new ArrayList<>();
 	/** The page as it was when we clicked the arrow (null before the first click). */
 	private String priceSeen;
 	private int priceClickTicks;
 	private int priceChangeTicks;
+	/** An AH / orders menu Claude was asked to open, waiting until you've stopped moving. */
+	private String pendingOpenCommand;
+	private String pendingOpenItem;
+	private int pendingOpenTicks;
+	private static final int MAX_PRICE_ITEMS = 3;
+	/** Auction house pages read when checking one item (fewer for several items). */
+	private static final int AH_PAGES = 4;
+
 	/** Talk mode: everything typed in chat goes to Claude instead of the server. */
 	private boolean talkMode;
 	private int talkHintTicks;
@@ -213,6 +232,8 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			bridge.cancel();
 			pendingQuestion = null;
 			priceItem = null;
+			priceJobs.clear();
+			pendingOpenCommand = null;
 			followUp = false;
 			companion.setThinking(false);
 		});
@@ -376,6 +397,8 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					voice.stopSpeaking();
 					bridge.cancel();
 					priceItem = null;
+					priceJobs.clear();
+					pendingOpenCommand = null;
 					pricePages.clear();
 					followUp = false;
 					companion.setThinking(false);
@@ -454,6 +477,11 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		}
 
 		if (priceItem != null) tickPriceCheck(mc);
+		if (pendingOpenCommand != null && stopPlayer(mc, ++pendingOpenTicks)) {
+			String cmd = pendingOpenCommand, item = pendingOpenItem;
+			pendingOpenCommand = null;
+			openMarket(mc, cmd, item);
+		}
 		if (mc.level == null) talkMode = false;
 		if (talkMode && mc.gui.screen() instanceof net.minecraft.client.gui.screens.ChatScreen && --talkHintTicks <= 0) {
 			talkHintTicks = 40;
@@ -483,16 +511,82 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		}
 	}
 
-	/** Waits for the auction house to open, reads a few pages (clicking only the next-page arrow), then asks Claude. */
+	/**
+	 * Stops you so a menu can open: lets go of the movement keys and waits until you've (nearly) stopped,
+	 * at most about half a second. Returns true when it's time to open.
+	 */
+	private static boolean stopPlayer(Minecraft mc, int ticksWaited) {
+		if (mc.player == null) return true;
+		KeyMapping.releaseAll();
+		mc.player.setSprinting(false);
+		var v = mc.player.getDeltaMovement();
+		boolean still = v.x * v.x + v.z * v.z < 0.0025 || mc.player.isPassenger() || mc.player.getAbilities().flying;
+		return (still && ticksWaited >= 2) || ticksWaited >= 12;
+	}
+
+	/** Starts checking up to three items: auction house and buy orders for each. */
+	private void startPriceCheck(Minecraft mc, List<String> items) {
+		priceJobs.clear();
+		priceResults.clear();
+		priceItems.clear();
+		for (String raw : items) {
+			String item = raw.replaceAll("[^A-Za-z0-9 _'\\-]", "").replaceAll("\\s+", " ").strip();
+			if (item.isEmpty() || item.length() > 40 || priceItems.contains(item) || priceItems.size() >= MAX_PRICE_ITEMS) continue;
+			priceItems.add(item);
+			priceJobs.add(new PriceJob(item, false));
+			if (!config.ordersCommand.isBlank()) priceJobs.add(new PriceJob(item, true));
+		}
+		if (priceJobs.isEmpty()) return;
+		companion.setThinking(true);
+		nextPriceJob(mc);
+	}
+
+	private void nextPriceJob(Minecraft mc) {
+		priceJob = priceJobs.pollFirst();
+		if (priceJob == null) {
+			finishPriceCheck(mc);
+			return;
+		}
+		priceItem = priceJob.item();
+		pricePhase = 0;
+		pricePhaseTicks = 0;
+		pricePages.clear();
+		priceSeen = null;
+		priceLoadTicks = 0;
+		priceWaitTicks = 100;
+	}
+
+	/** Pages to read per menu: fewer when checking several items, to keep the question small. */
+	private int pagesFor(PriceJob job) {
+		boolean several = priceItems.size() > 1;
+		return job.orders() ? (several ? 1 : 2) : (several ? 2 : AH_PAGES);
+	}
+
 	private void tickPriceCheck(Minecraft mc) {
+		if (pricePhase == 0) {
+			if (!stopPlayer(mc, ++pricePhaseTicks)) return;
+			if (!openMarket(mc, priceJob.orders() ? config.ordersCommand : config.ahCommand, priceJob.item())) {
+				endPriceJob(mc, "(couldn't open)");
+				return;
+			}
+			mc.gui.hud.setOverlayMessage(say("Checking " + (priceJob.orders() ? "orders" : "AH") + " for " + priceJob.item() + "..."), false);
+			pricePhase = 1;
+			return;
+		}
+		if (pricePhase == 2) {
+			// A short pause between menus, so the server isn't sent commands back to back.
+			if (++pricePhaseTicks >= 12) nextPriceJob(mc);
+			return;
+		}
 		Screen open = mc.gui.screen();
 		String menu = open instanceof AbstractContainerScreen<?> ? GameContext.describeMenu(mc) : null;
 		if (menu == null) {
 			if (!pricePages.isEmpty()) {
-				finishPriceCheck(mc);
-			} else if (priceLoadTicks > 0 || --priceWaitTicks <= 0) {
-				cancelPriceCheck(mc, priceLoadTicks > 0 ? "Price check cancelled: the auction house was closed."
-						: "The auction house didn't open, so I couldn't check prices for " + priceItem + ".");
+				endPriceJob(mc, null);
+			} else if (priceLoadTicks > 0) {
+				cancelPriceCheck(mc, "Price check cancelled: the menu was closed.");
+			} else if (--priceWaitTicks <= 0) {
+				endPriceJob(mc, "(the menu didn't open)");
 			}
 			return;
 		}
@@ -506,15 +600,15 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		if (priceSeen == null) {
 			if (priceLoadTicks < 15) return; // let the first page's listings arrive
 		} else if (menu.equals(priceSeen)) {
-			if (++priceClickTicks > 60) finishPriceCheck(mc); // the arrow did nothing: last page
+			if (++priceClickTicks > 60) endPriceJob(mc, null); // the arrow did nothing: last page
 			return;
 		} else if (++priceChangeTicks < 12) {
 			return; // the next page is arriving
 		}
-		pricePages.add(menu);
-		Slot next = pricePages.size() < AH_PAGES ? nextPageArrow(mc, screen) : null;
+		pricePages.add(menu.length() > 4000 && priceItems.size() > 1 ? menu.substring(0, 4000) + "\n(rest of page cut)\n" : menu);
+		Slot next = pricePages.size() < pagesFor(priceJob) ? nextPageArrow(mc, screen) : null;
 		if (next == null || mc.gameMode == null) {
-			finishPriceCheck(mc);
+			endPriceJob(mc, null);
 			return;
 		}
 		priceSeen = menu;
@@ -522,6 +616,24 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		priceChangeTicks = 0;
 		mc.gui.hud.setOverlayMessage(say("Checking page " + (pricePages.size() + 1) + "..."), false);
 		mc.gameMode.handleContainerInput(screen.getMenu().containerId, next.index, 0, ContainerInput.PICKUP, mc.player);
+	}
+
+	/** Saves what this job read, closes the menu and moves on after a short pause. */
+	private void endPriceJob(Minecraft mc, String problem) {
+		closeMenu(mc);
+		String what = priceJob.item() + ": " + (priceJob.orders() ? "buy orders" : "auction house");
+		if (problem != null || pricePages.isEmpty()) {
+			priceResults.add("[" + what + "] " + (problem == null ? "(nothing read)" : problem) + "\n");
+		} else {
+			for (int i = 0; i < pricePages.size(); i++) priceResults.add("[" + what + ", page " + (i + 1) + "]\n" + pricePages.get(i));
+		}
+		pricePages.clear();
+		if (priceJobs.isEmpty()) {
+			finishPriceCheck(mc);
+		} else {
+			pricePhase = 2;
+			pricePhaseTicks = 0;
+		}
 	}
 
 	/** Words that mean the player wants Claude to look at their screen; only then is a screenshot taken. */
@@ -560,7 +672,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		companion.setThinking(false);
 		chat(mc, say(message));
 		priceItem = null;
+		priceJob = null;
+		priceJobs.clear();
 		pricePages.clear();
+		priceResults.clear();
 	}
 
 	/** Closes the auction house the price check opened, if it's still open. */
@@ -570,23 +685,27 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	private void finishPriceCheck(Minecraft mc) {
 		closeMenu(mc);
-		String item = priceItem;
-		List<String> pages = new ArrayList<>(pricePages);
+		List<String> items = new ArrayList<>(priceItems);
+		List<String> results = new ArrayList<>(priceResults);
 		priceItem = null;
+		priceJob = null;
+		priceJobs.clear();
+		priceResults.clear();
 		pricePages.clear();
-		if (pages.isEmpty() || bridge.isBusy()) {
+		if (results.isEmpty() || bridge.isBusy()) {
 			companion.setThinking(false);
 			return;
 		}
-		StringBuilder q = new StringBuilder("(Price check, not typed by the player.) I opened the auction house searched for \"" + item + "\" and read "
-				+ pages.size() + (pages.size() == 1 ? " page" : " pages") + ", shown below. Only count listings that really are " + item + ". "
-				+ "For every listing work out the price for ONE item (price divided by amount). Then tell the player in 2 to 4 short sentences: "
-				+ "the cheapest and the usual price for 1, and what 64 would cost: the cheapest stack of 64 if there is one, compared with 64 times the cheapest single price, "
-				+ "and which is the better deal. ");
-		if (config.webAccess) q.append("Also look up on donut.build or donut.coflnet.com what ").append(item)
-				.append(" sells for on DonutSMP and say whether the AH price is cheap or expensive compared with that. ");
-		q.append("Save the prices for 1 and 64 with [[REMEMBER:]]. Don't use AH, ORDERS, PRICE or COMMAND tags.\n\n");
-		for (int i = 0; i < pages.size(); i++) q.append("[Auction house page ").append(i + 1).append("]\n").append(pages.get(i)).append('\n');
+		String list = String.join(", ", items);
+		StringBuilder q = new StringBuilder("(Price check, not typed by the player.) I checked " + list
+				+ " on the auction house (people selling) and in buy orders (people buying). What I read is below. "
+				+ "Only count listings and orders that really are that item. Work out the price for ONE item everywhere (price divided by amount). "
+				+ "Then give ONE short summary, one or two sentences per item: on the AH the cheapest price for 1 and the cheapest way to get 64 "
+				+ "(a stack of 64 compared with 64 singles), and in buy orders the best price someone pays for 1 (and for 64), so the player knows "
+				+ "where to buy cheapest and what they could sell for right away. ");
+		if (config.webAccess) q.append("Also look up on donut.build or donut.coflnet.com what these sell for on DonutSMP and say if the prices look cheap or expensive. ");
+		q.append("Save the prices with [[REMEMBER:]], one note per item. Don't use AH, ORDERS, PRICE or COMMAND tags.\n\n");
+		for (String r : results) q.append(r).append('\n');
 		followUp = true;
 		send(mc, q.toString(), false);
 	}
@@ -760,6 +879,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private String handleTags(Minecraft mc, String reply, boolean allowCommands) {
 		Matcher m = TAG.matcher(reply);
 		boolean opened = false;
+		List<String> priceRequests = new ArrayList<>();
 		int remembered = 0;
 		while (m.find()) {
 			String kind = m.group(1).toUpperCase(Locale.ROOT);
@@ -771,22 +891,20 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 				}
 				case "FORGET" -> memory.forget(value);
 				case "AH", "ORDERS" -> {
-					if (allowCommands && !opened && config.menuCommands) {
-						opened = openMarket(mc, kind.equals("AH") ? config.ahCommand : config.ordersCommand, value);
+					if (allowCommands && !opened && config.menuCommands && !value.isBlank()) {
+						// Stop the player first, then open it on a later tick.
+						pendingOpenCommand = kind.equals("AH") ? config.ahCommand : config.ordersCommand;
+						pendingOpenItem = value;
+						pendingOpenTicks = 0;
+						opened = true;
 					}
 				}
 				case "SCHEMATIC_LOAD", "SCHEMATIC_MOVE", "SCHEMATIC_ROTATE", "SCHEMATIC_LAYER", "SCHEMATIC_UNLOAD" -> {
 					if (allowCommands) chat(mc, say(schematicTag(mc, kind, value)));
 				}
 				case "PRICE" -> {
-					if (allowCommands && !opened && config.menuCommands && openMarket(mc, config.ahCommand, value)) {
-						opened = true;
-						priceItem = value.replaceAll("[^A-Za-z0-9 _'\\-]", "").strip();
-						priceWaitTicks = 100;
-						priceLoadTicks = 0;
-						priceSeen = null;
-						pricePages.clear();
-						companion.setThinking(true);
+					if (allowCommands && config.menuCommands) {
+						for (String item : value.split("\\s*(,|;|\\band\\b)\\s*")) if (!item.isBlank()) priceRequests.add(item);
 					}
 				}
 				case "WAYPOINT_ADD", "WAYPOINT_EDIT", "WAYPOINT_DELETE" -> chat(mc, say(waypointTag(mc, kind, value)));
@@ -795,6 +913,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 				}
 				default -> { }
 			}
+		}
+		if (!priceRequests.isEmpty() && priceItem == null) {
+			pendingOpenCommand = null; // a price check opens its own menus
+			startPriceCheck(mc, priceRequests);
 		}
 		if (remembered > 0) mc.gui.hud.setOverlayMessage(say("Saved to my notebook"), false);
 		String text = TAG.matcher(reply).replaceAll("");

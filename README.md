@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.12.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.12.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.13.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.13.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.12.0.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.13.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -73,16 +73,16 @@ Type `/claude debug` to see everything the mod currently detects: game state, ev
 
 ## Price checks
 
-Ask "how much is an elytra worth?" and Claude:
+Ask "how much are diamonds, netherite and elytras?" (up to 3 items at once) and Claude:
 
-1. Opens `/ah elytra`, waits for it to load and reads every listing
-2. Clicks the next-page arrow to read up to 4 pages. It only ever clicks the page arrow, and it stops if a buy screen shows up
-3. Works out the price for **1 item and for 64**: the cheapest stack of 64 compared with buying 64 singles, and which is the better deal
-4. If **Web access** is on in settings, it also looks up what the item is worth on DonutSMP (the price trackers donut.build and donut.coflnet.com) and tells you if the AH price is cheap or expensive
-5. Closes the AH when it's done
-6. Saves the prices in its notebook, so next time it knows
+1. Stops you (lets go of your movement keys) so the menu can open, even if you were walking
+2. For each item, opens the auction house, reads a few pages (it only ever clicks the next-page arrow), closes it, then does the same for **buy orders**
+3. Waits a moment between menus, so the server isn't sent commands back to back
+4. Gives you one short summary: for each item the cheapest price for **1 and for 64** on the AH, and the best price buy orders pay, so you know where to buy cheapest and what you could sell for right away
+5. If **Web access** is on, it also compares with the price trackers donut.build and donut.coflnet.com
+6. Saves the prices in its notebook
 
-Price checks only read. They never buy or sell anything. Close the AH or type `/claude stop` to cancel.
+Price checks only read. They never buy or sell anything, and if a buy screen ever opens they stop and close it. Close a menu yourself or type `/claude stop` to cancel. Asking Claude to just open the AH or orders also stops you first.
 
 ## What Claude can see
 
