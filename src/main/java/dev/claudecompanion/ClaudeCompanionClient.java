@@ -559,7 +559,8 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	/** Pages to read per menu: fewer when checking several items, to keep the question small. */
 	private int pagesFor(PriceJob job) {
 		boolean several = priceItems.size() > 1;
-		return job.orders() ? (several ? 1 : 2) : (several ? 2 : AH_PAGES);
+		int ah = Math.max(1, Math.min(10, config.ahPages));
+		return job.orders() ? (several ? 1 : 2) : ah;
 	}
 
 	private void tickPriceCheck(Minecraft mc) {

@@ -42,6 +42,8 @@ public final class Config {
 	public String ahCommand = "ah {item}";
 	/** Command for buy orders; {item} is replaced with the item. No leading slash. */
 	public String ordersCommand = "orders {item}";
+	/** How many auction house pages a price check reads per item (1 to 10). More pages cost more tokens. */
+	public int ahPages = 4;
 	/** Claude may suggest server commands; each one runs only after you confirm it. */
 	public boolean suggestCommands = true;
 	/** Show waypoint highlights in the world. */
@@ -79,6 +81,10 @@ public final class Config {
 			c.webAccess = bool(p, "webAccess", c.webAccess);
 			c.showWaypoints = bool(p, "showWaypoints", c.showWaypoints);
 			c.suggestCommands = bool(p, "suggestCommands", c.suggestCommands);
+			try {
+				c.ahPages = Integer.parseInt(p.getProperty("ahPages", Integer.toString(c.ahPages)).strip());
+			} catch (NumberFormatException ignored) {
+			}
 			c.menuCommands = bool(p, "menuCommands", c.menuCommands);
 			c.ahCommand = p.getProperty("ahCommand", c.ahCommand).trim();
 			c.ordersCommand = p.getProperty("ordersCommand", c.ordersCommand).trim();
@@ -111,6 +117,7 @@ public final class Config {
 		p.setProperty("webAccess", Boolean.toString(webAccess));
 		p.setProperty("showWaypoints", Boolean.toString(showWaypoints));
 		p.setProperty("suggestCommands", Boolean.toString(suggestCommands));
+		p.setProperty("ahPages", Integer.toString(ahPages));
 		p.setProperty("menuCommands", Boolean.toString(menuCommands));
 		p.setProperty("ahCommand", ahCommand);
 		p.setProperty("ordersCommand", ordersCommand);
