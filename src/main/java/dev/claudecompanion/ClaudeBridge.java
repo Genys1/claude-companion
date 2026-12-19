@@ -190,7 +190,7 @@ public final class ClaudeBridge {
 
 				Each message from the player comes with:
 				- Game info: position, health, inventory, what they're looking at, nearby mobs and so on.
-				- Sometimes a screenshot of exactly what they see, at ./screen.png. Look at it with the
+				- Only when they ask you to look, a screenshot of exactly what they see, at ./screen.png. Look at it with the
 				  Read tool when it helps you answer (for example "what is this?" or "where should I go?").
 				- Sometimes the last few lines of in-game chat.
 

@@ -3,19 +3,19 @@
 A client-side mod that puts Claude in your game:
 
 - **Private chat:** type `@claude <message>` (or `@c <message>`, or `/claude <message>`). The message never goes to the server, and only you see the answer.
-- **It sees your game:** each question includes your position, health, food, inventory, what you're looking at, nearby mobs, the time and weather, the last few chat lines, and a screenshot of your screen.
+- **It sees your game:** each question includes your position, health, food, inventory, what you're looking at, nearby mobs, the time and weather, the last few chat lines. It only takes a screenshot of your screen when you ask it to look ("take a screenshot", "what's this?", "look at this").
 - **Voice:** Claude answers out loud in a natural-sounding voice (Piper). **Hold B** while you talk and let go to send; Whisper turns your speech into text. Both run on your PC, so your voice never leaves your computer.
 - **Companion:** a small floating Allay named "Claude" follows you around. Only you can see it. Press **J** to show or hide it.
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.9.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.9.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.9.1.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.9.1.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.9.0.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.9.1.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -34,14 +34,15 @@ Only use it on a server after this works. If something were broken, an `@claude`
 Press **Esc** and click the orange **sparkle button** next to "Options..." (or type `/claude settings`). It has:
 
 - **Voice replies** on/off, **Voice volume**, **Voice speed**, **Voice** (choose from the voices installed in Windows) and **Test voice**
-- **Send screenshot** and **Send chat** on/off: what Claude gets to see
+- **Screenshots** on/off: on means Claude takes one only when you ask it to look; off means never
+- **Send chat** on/off: whether Claude sees recent chat
 - **Companion** on/off
 - **Edit personality:** opens `CLAUDE.md` in Notepad
 - **Stop talking:** stops the voice and cancels a question
 
 ## Money and PvP
 
-- **Ask inside menus:** open the auction house, orders, a shop or a chest, then **hold B** and ask ("is this a good price?", "what should I sell first?"). Claude reads every item in the menu, with its lore and prices, and sees the screenshot.
+- **Ask inside menus:** open the auction house, orders, a shop or a chest, then **hold B** and ask ("is this a good price?", "what should I sell first?"). Claude reads every item in the menu, with its lore and prices.
 - **Open the AH or orders by asking:** "open the auction house for elytra" or "check orders for netherite". Claude runs `/ah <item>` or `/orders <item>`, but only when you ask. If DonutSMP uses different commands, change `ahCommand` / `ordersCommand` in the settings file (`{item}` is the item). You can turn this off in settings.
 - **Notebook:** Claude saves prices it sees, your trades, and anything you tell it to remember (like base coordinates) in `memory.md`, and reads it with every question, even after a restart. Ask "what did elytra sell for?" later. Open it with **Edit notebook** in settings or `/claude memory`.
 - **Death tips:** when you die, Claude gives one short tip based on the death message, your gear and the visible gear of players near you. Turn it off in settings.
@@ -68,7 +69,8 @@ Ask "how much is an elytra worth?" and Claude:
 2. Clicks the next-page arrow to read up to 4 pages. It only ever clicks the page arrow, and it stops if a buy screen shows up
 3. Works out the price for **1 item and for 64**: the cheapest stack of 64 compared with buying 64 singles, and which is the better deal
 4. If **Web access** is on in settings, it also looks up what the item is worth on DonutSMP (the price trackers donut.build and donut.coflnet.com) and tells you if the AH price is cheap or expensive
-5. Saves the prices in its notebook, so next time it knows
+5. Closes the AH when it's done
+6. Saves the prices in its notebook, so next time it knows
 
 Price checks only read. They never buy or sell anything. Close the AH or type `/claude stop` to cancel.
 
@@ -82,7 +84,8 @@ Each time you ask, Claude gets:
 - The last 20 chat lines
 - Your installed mods
 - The commands this server lets you use
-- The menu you have open, and a screenshot
+- The menu you have open
+- A screenshot, only when you ask it to look
 
 Claude can also **suggest a command**, like "take me home" → `/home base`. It shows the command in chat, and it **only runs if you press Y or click [Run]**. It never runs one by itself. The suggestion expires after 30 seconds. You can turn this off in settings ("Commands").
 
@@ -104,7 +107,7 @@ Claude can also **suggest a command**, like "take me home" → `/home base`. It 
 | **B** key (hold) | Talk to Claude: hold while you speak, let go to send |
 | **J** key | Show or hide the companion |
 | `/claude voice on\|off` | Read replies aloud |
-| `/claude screen on\|off` | Send a screenshot with each question |
+| `/claude screen on\|off` | Allow screenshots when you ask Claude to look |
 | `/claude chat on\|off` | Send the last few chat lines with each question |
 | `/claude companion on\|off` | Show or hide the companion |
 | `/claude waypoint add <name>` | Waypoint on the block you look at |

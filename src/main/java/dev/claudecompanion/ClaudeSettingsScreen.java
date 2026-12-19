@@ -105,10 +105,10 @@ public final class ClaudeSettingsScreen extends Screen {
 
 		// Right column: what Claude sees, the companion, and the rest.
 		addRenderableWidget(CycleButton.onOffBuilder(config.sendScreenshot)
-				.create(right, y, w, 20, Component.literal("Send screenshot"), (b, v) -> {
+				.create(right, y, w, 20, Component.literal("Screenshots"), (b, v) -> {
 					config.sendScreenshot = v;
 					config.save();
-				})).setTooltip(Tooltip.create(Component.literal("Claude sees a picture of your screen with each question.")));
+				})).setTooltip(Tooltip.create(Component.literal("When on, Claude only takes a screenshot when you ask it to look: \"take a screenshot\", \"what is this?\", \"look at this\". Off: never.")));
 		addRenderableWidget(CycleButton.onOffBuilder(config.sendRecentChat)
 				.create(right, y + row, w, 20, Component.literal("Send chat"), (b, v) -> {
 					config.sendRecentChat = v;

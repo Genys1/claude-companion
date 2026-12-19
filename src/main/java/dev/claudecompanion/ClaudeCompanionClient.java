@@ -253,7 +253,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 				})
 				.then(ClientCommands.literal("help").executes(this::help))
 				.then(toggle("voice", "Voice replies", v -> config.voiceReplies = v))
-				.then(toggle("screen", "Sending screenshots", v -> config.sendScreenshot = v))
+				.then(toggle("screen", "Screenshots when you ask", v -> config.sendScreenshot = v))
 				.then(toggle("chat", "Sending recent chat", v -> config.sendRecentChat = v))
 				.then(toggle("companion", "The companion", v -> config.showCompanion = v))
 				.then(ClientCommands.literal("kit").executes(c -> {
@@ -446,6 +446,11 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		mc.gameMode.handleContainerInput(screen.getMenu().containerId, next.index, 0, ContainerInput.PICKUP, mc.player);
 	}
 
+	/** Words that mean the player wants Claude to look at their screen; only then is a screenshot taken. */
+	private static final Pattern WANTS_SCREENSHOT = Pattern.compile("(?i)screenshot|screen ?shot|\\bscreen\\b|\\bpic(ture)?\\b|\\bphoto\\b"
+			+ "|look(ing)? at|take a look|have a look|can you see|do you see|what do you see|you see this"
+			+ "|what('?s| is) (this|that)|what am i (looking|staring) at");
+
 	private static final Pattern NEXT_PAGE = Pattern.compile("(?i)next|forward|scroll ?down|page ?down|\\bdown\\b|[→▶►»▼⬇↓⏩]");
 	private static final Pattern NOT_NEXT = Pattern.compile("(?i)back|prev|previous|\\bup\\b|close|exit|refresh|sort|filter|search|category|[←◀◄«▲⬆↑⏪]");
 
@@ -473,13 +478,20 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	}
 
 	private void cancelPriceCheck(Minecraft mc, String message) {
+		closeMenu(mc); // like pressing Esc: on a buy screen that cancels it
 		companion.setThinking(false);
 		chat(mc, say(message));
 		priceItem = null;
 		pricePages.clear();
 	}
 
+	/** Closes the auction house the price check opened, if it's still open. */
+	private static void closeMenu(Minecraft mc) {
+		if (mc.player != null && mc.gui.screen() instanceof AbstractContainerScreen<?>) mc.player.closeContainer();
+	}
+
 	private void finishPriceCheck(Minecraft mc) {
+		closeMenu(mc);
 		String item = priceItem;
 		List<String> pages = new ArrayList<>(pricePages);
 		priceItem = null;
@@ -602,7 +614,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			}
 		}
 
-		if (config.sendScreenshot && mc.level != null && !deathTip) {
+		if (config.sendScreenshot && mc.level != null && !deathTip && !followUp && WANTS_SCREENSHOT.matcher(question).find()) {
 			Path file = workDir.resolve("screen.png");
 			try {
 				Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), 2, image -> CompletableFuture.runAsync(() -> {

@@ -22,7 +22,7 @@ public final class Config {
 	public int voiceVolume = 100;
 	/** Speech rate from -10 (slow) to 10 (fast). */
 	public int voiceRate = 1;
-	/** Send a screenshot of your screen with every question. */
+	/** Allow screenshots; one is only taken when your question asks Claude to look ("take a screenshot", "what's this?"). */
 	public boolean sendScreenshot = true;
 	/** Send the last few chat lines with every question. */
 	public boolean sendRecentChat = true;
