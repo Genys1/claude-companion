@@ -75,6 +75,22 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private Waypoints waypoints;
 	private Schematics schematics;
 	private final Perception perception = new Perception();
+	/** The last few exchanges, sent with each question instead of keeping a growing conversation. */
+	private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
+	private static final int HISTORY = 6;
+
+	/** Big prompt sections are only sent when the question is about them. */
+	private static final Pattern ABOUT_COMMANDS = Pattern.compile("(?i)\\b(run|do|go|take me|tp|tpa|teleport|home|warp|spawn|sell|buy|pay|open|command|claim|kit|rtp|afk|shop|ah|auction|orders?|bal|balance|vote|trade)\\b|/");
+	private static final Pattern ABOUT_PLAYERS = Pattern.compile("(?i)\\b(players?|online|who|tab|people|staff|friends?|server|anyone|somebody|someone)\\b");
+	private static final Pattern ABOUT_MODS = Pattern.compile("(?i)\\bmods?\\b|fabric|client");
+	private static final Pattern ABOUT_BUILDING = Pattern.compile("(?i)schem|litematic|build|blueprint|material|layer");
+	private static final Pattern ABOUT_STORAGE = Pattern.compile("(?i)ender|e-?chest|stash|storage|items|do i have|how many|inventory|sell");
+
+	private static String clip(String s, int max) {
+		String t = s.replaceAll("\\s+", " ").strip();
+		return t.length() > max ? t.substring(0, max) + "..." : t;
+	}
+
 	/** A screen to open on the next tick (opening one from a chat command needs the chat screen closed first). */
 	private Screen openNext;
 
@@ -657,17 +673,17 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		} else {
 			prompt.append("[Game info]\n").append(GameContext.describe(mc)).append('\n');
 			prompt.append("[Waypoints on this server]\n").append(waypoints.describe(mc)).append('\n');
-			prompt.append("[Recent events, oldest first]\n").append(perception.describeEvents(20)).append('\n');
-			String tab = perception.describeTabList(mc);
+			prompt.append("[Recent events, oldest first]\n").append(perception.describeEvents(12)).append('\n');
+			String tab = ABOUT_PLAYERS.matcher(question).find() ? perception.describeTabList(mc) : null;
 			if (tab != null) prompt.append("[Tab list]\n").append(tab).append('\n');
-			prompt.append("[Schematics]\n").append(schematics.describe(mc)).append('\n');
+			if (schematics.isLoaded() || ABOUT_BUILDING.matcher(question).find()) prompt.append("[Schematics]\n").append(schematics.describe(mc)).append('\n');
 			String sidebar = GameContext.describeSidebar(mc);
 			if (sidebar != null) prompt.append("[Scoreboard sidebar]\n").append(sidebar).append('\n');
-			if (GameContext.enderChest() != null && GameContext.describeMenu(mc) == null) {
+			if (GameContext.enderChest() != null && GameContext.describeMenu(mc) == null && ABOUT_STORAGE.matcher(question).find()) {
 				prompt.append("[Ender chest, as last seen]\n").append(GameContext.enderChest()).append('\n');
 			}
-			prompt.append("[Installed mods]\n").append(GameContext.describeMods()).append("\n\n");
-			String commands = config.suggestCommands ? GameContext.describeCommands(mc) : null;
+			if (ABOUT_MODS.matcher(question).find()) prompt.append("[Installed mods]\n").append(GameContext.describeMods()).append("\n\n");
+			String commands = config.suggestCommands && ABOUT_COMMANDS.matcher(question).find() ? GameContext.describeCommands(mc) : null;
 			if (commands != null) prompt.append("[Commands this server allows]\n").append(commands).append("\n\n");
 			String menu = followUp ? null : GameContext.describeMenu(mc);
 			if (menu != null) prompt.append("[Open menu: what the player is looking at]\n").append(menu).append('\n');
@@ -709,6 +725,13 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	}
 
 	private void finishPrompt(Minecraft mc, StringBuilder prompt, String question, boolean deathTip) {
+		synchronized (history) {
+			if (!history.isEmpty()) {
+				prompt.append("[Conversation so far, oldest first]\n");
+				history.forEach(h -> prompt.append(h).append('\n'));
+				prompt.append('\n');
+			}
+		}
 		prompt.append(deathTip ? "[Event]\n" : "[Player says]\n").append(question).append('\n');
 		bridge.ask(prompt.toString(), raw -> mc.execute(() -> {
 			companion.setThinking(false);
@@ -716,6 +739,11 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			boolean noActions = deathTip || followUp;
 			followUp = false;
 			String reply = handleTags(mc, raw, !noActions);
+			synchronized (history) {
+				String asked = deathTip ? "(I died)" : question.startsWith("(Price check") ? "(price check)" : clip(question, 300);
+				history.addLast("Player: " + asked + "\nYou: " + clip(reply, 400));
+				while (history.size() > HISTORY) history.removeFirst();
+			}
 			if (reply.isBlank()) return;
 			chat(mc, Component.literal(deathTip ? "[Claude tip] " : "[Claude] ").withStyle(ChatFormatting.AQUA)
 					.append(Component.literal(reply).withStyle(ChatFormatting.WHITE)));

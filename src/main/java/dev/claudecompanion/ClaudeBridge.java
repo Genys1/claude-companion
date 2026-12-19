@@ -10,7 +10,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -18,15 +17,15 @@ import java.util.function.Consumer;
 /**
  * Runs Claude Code ("claude -p") on this PC, which uses the player's own Claude subscription.
  * The question goes in through stdin, so nothing the player types is ever put on a command line.
- * One conversation is kept per game launch with --session-id / --resume.
+ * Each question is a fresh, lean call: a short system prompt (the personality file), only the tools the
+ * companion needs, no MCP servers and nothing saved. The mod sends the last few exchanges itself, so the
+ * conversation never piles up old game info. Older Claude Code versions fall back to the plain call.
  */
 public final class ClaudeBridge {
 	private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
 
 	private final Config config;
 	private final Path workDir;
-	private String sessionId = UUID.randomUUID().toString();
-	private boolean sessionStarted = false;
 	private volatile boolean busy = false;
 	private volatile Process current;
 
@@ -51,23 +50,21 @@ public final class ClaudeBridge {
 		CompletableFuture.runAsync(() -> {
 			try {
 				String reply;
-				try {
-					reply = run(prompt, sessionStarted);
-				} catch (Exception e) {
-					// An earlier failed try (e.g. before signing in) can already have created
-					// this conversation: carry on with it instead of creating it again.
-					if (sessionStarted || e.getMessage() == null || !e.getMessage().contains("already in use")) throw e;
-					reply = run(prompt, true);
-				}
-				if (reply == null) {
-					// The conversation could not be resumed: start a fresh one with a new id.
-					sessionId = UUID.randomUUID().toString();
+				if (lean) {
+					try {
+						writeSystemPrompt();
+						reply = run(prompt, true);
+					} catch (UnsupportedFlags e) {
+						ClaudeCompanionClient.LOG.warn("This Claude Code is too old for the lean flags; using the plain call. Updating Claude Code uses far fewer tokens.");
+						lean = false;
+						reply = run(prompt, false);
+					}
+				} else {
 					reply = run(prompt, false);
 				}
 				if (reply == null || reply.isBlank()) {
 					onError.accept("Claude Code gave no answer. Check that it's installed and signed in: open a terminal and run  claude");
 				} else {
-					sessionStarted = true;
 					onReply.accept(reply.strip());
 				}
 			} catch (IOException e) {
@@ -81,7 +78,26 @@ public final class ClaudeBridge {
 		});
 	}
 
-	private String run(String prompt, boolean resume) throws Exception {
+	/** Claude Code didn't know one of the lean flags. */
+	private static final class UnsupportedFlags extends Exception {
+	}
+
+	private volatile boolean lean = true;
+	private static final String SYSTEM_FILE = "system-prompt.md";
+
+	/** The short system prompt: the personality file the player can edit, plus how the companion works. */
+	private void writeSystemPrompt() throws IOException {
+		String personality = "";
+		Path md = workDir.resolve("CLAUDE.md");
+		if (Files.exists(md)) personality = Files.readString(md, StandardCharsets.UTF_8);
+		if (personality.length() > 12_000) personality = personality.substring(0, 12_000);
+		String text = personality.strip() + "\n\nYou run inside a Minecraft mod through Claude Code. Your only tools are Read (for ./screen.png when there is one)"
+				+ (config.webAccess ? " and WebSearch/WebFetch" : "") + ". Today is " + java.time.LocalDate.now() + ".\n";
+		Files.createDirectories(workDir);
+		Files.writeString(workDir.resolve(SYSTEM_FILE), text, StandardCharsets.UTF_8);
+	}
+
+	private String run(String prompt, boolean leanCall) throws Exception {
 		List<String> cmd = new ArrayList<>();
 		String exe = findClaude(config.claudeCommand);
 		if (WINDOWS && !exe.toLowerCase(Locale.ROOT).endsWith(".exe")) {
@@ -93,12 +109,11 @@ public final class ClaudeBridge {
 		cmd.add("-p");
 		cmd.add("--output-format");
 		cmd.add("text");
-		if (resume) {
-			cmd.add("--resume");
-		} else {
-			cmd.add("--session-id");
+		if (leanCall) {
+			// Small system prompt, only the needed tools, no MCP servers or user settings, nothing saved to disk.
+			cmd.addAll(List.of("--no-session-persistence", "--system-prompt-file", SYSTEM_FILE, "--strict-mcp-config", "--setting-sources", "project", "--tools", "Read"));
+			if (config.webAccess) cmd.addAll(List.of("WebSearch", "WebFetch"));
 		}
-		cmd.add(sessionId);
 		// Claude may look at the screenshot (and the web, if allowed); it can't run commands or change files.
 		cmd.add("--allowedTools");
 		cmd.add("Read");
@@ -130,7 +145,8 @@ public final class ClaudeBridge {
 		String stderr = new String(err.get(5, TimeUnit.SECONDS), StandardCharsets.UTF_8);
 		if (p.exitValue() != 0) {
 			ClaudeCompanionClient.LOG.warn("Claude Code exited with {}: {} {}", p.exitValue(), stdout, stderr);
-			if (resume) return null;
+			String all = stdout + stderr;
+			if (leanCall && (all.contains("unknown option") || all.contains("Unknown option") || all.contains("unrecognized"))) throw new UnsupportedFlags();
 			String msg = (stderr.isBlank() ? stdout : stderr).strip();
 			if (msg.length() > 300) msg = msg.substring(0, 300) + "...";
 			if (msg.contains("is not recognized") || msg.contains("not found")) {
