@@ -75,7 +75,7 @@ public final class ClaudeBridge {
 				current = null;
 				busy = false;
 			}
-		});
+		}, Async.POOL);
 	}
 
 	/** Claude Code didn't know one of the lean flags. */
@@ -190,7 +190,7 @@ public final class ClaudeBridge {
 			} catch (IOException e) {
 				return new byte[0];
 			}
-		});
+		}, Async.POOL);
 	}
 
 	/** Writes the companion's personality file once; the player can edit it afterwards. */

@@ -66,7 +66,7 @@ public final class Downloads {
 			} finally {
 				RUNNING.remove(p.url());
 			}
-		}));
+		}, Async.POOL));
 	}
 
 	/** A single file (a voice or a speech model), downloaded once. */
@@ -86,7 +86,7 @@ public final class Downloads {
 			} finally {
 				RUNNING.remove(url);
 			}
-		}));
+		}, Async.POOL));
 	}
 
 	private static void fetch(String url, Path target, String sha256, Consumer<String> status, String label) throws Exception {

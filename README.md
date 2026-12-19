@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.13.1.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.13.1.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.13.2.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.13.2.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.13.1.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.13.2.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -76,7 +76,7 @@ Type `/claude debug` to see everything the mod currently detects: game state, ev
 Ask "how much are diamonds, netherite and elytras?" (up to 3 items at once) and Claude:
 
 1. Stops you (lets go of your movement keys) so the menu can open, even if you were walking
-2. For each item, opens the auction house, reads 4 pages (it only ever clicks the next-page arrow; change `ahPages` in `config/claude-companion.properties` for more or fewer, up to 10), closes it, then does the same for **buy orders**
+2. For each item, opens the auction house, reads 3 pages (it only ever clicks the next-page arrow; change `ahPages` in `config/claude-companion.properties` for more or fewer, up to 10), closes it, then does the same for **buy orders**
 3. Waits a moment between menus, so the server isn't sent commands back to back
 4. Gives you one short summary: for each item the cheapest price for **1 and for 64** on the AH, and the best price buy orders pay, so you know where to buy cheapest and what you could sell for right away
 5. If **Web access** is on, it also compares with the price trackers donut.build and donut.coflnet.com

@@ -293,7 +293,7 @@ public final class Schematics {
 			} catch (Exception e) {
 				ClaudeCompanionClient.LOG.warn("Could not restore schematic from {}", f, e);
 			}
-		});
+		}, Async.POOL);
 	}
 
 	// ---------------------------------------------------------------- every tick

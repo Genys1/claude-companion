@@ -824,7 +824,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					boolean ok = save(image, file);
 					if (ok) prompt.append("[Screenshot]\nWhat the player sees right now is saved at ./screen.png\n\n");
 					finishPrompt(mc, prompt, question, false);
-				}));
+				}, Async.POOL));
 				return;
 			} catch (Exception e) {
 				LOG.warn("Screenshot failed", e);

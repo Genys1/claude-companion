@@ -86,7 +86,7 @@ public final class Voice {
 	}
 
 	public boolean isListening() {
-		return mic != null || (listening != null && listening.isAlive());
+		return micReady != null || mic != null || (listening != null && listening.isAlive());
 	}
 
 	// ---------------------------------------------------------------- speaking
@@ -94,6 +94,14 @@ public final class Voice {
 	/** Reads text aloud, interrupting anything still being read. */
 	public void speak(String text) {
 		stopSpeaking();
+		int gen = speechGeneration.get();
+		// Starting PowerShell or Piper can take a moment: never do it on the game thread.
+		Async.POOL.execute(() -> {
+			if (gen == speechGeneration.get()) speakNow(text);
+		});
+	}
+
+	private void speakNow(String text) {
 		String clean = text.replaceAll("[*_#`>|~]", "").replaceAll("\\s+", " ").strip();
 		if (clean.isEmpty()) return;
 		String v = config.voiceName == null ? "" : config.voiceName;
@@ -151,7 +159,7 @@ public final class Voice {
 						ClaudeCompanionClient.LOG.warn("Natural voice failed, using the Windows voice", e);
 						if (gen == speechGeneration.get()) speakSystem(text, "");
 					}
-				})
+				}, Async.POOL)
 				.exceptionally(e -> {
 					ClaudeCompanionClient.LOG.warn("Natural voice unavailable", e);
 					status.accept(rootMessage(e) + " Using the Windows voice for now.");
@@ -237,7 +245,7 @@ public final class Voice {
 				ClaudeCompanionClient.LOG.warn("Could not list voices", e);
 				onVoices.accept(List.of());
 			}
-		});
+		}, Async.POOL);
 	}
 
 	/** Every voice choice for the settings menu: natural voices first, then Windows voices. */
@@ -274,48 +282,66 @@ public final class Voice {
 
 	// ---------------------------------------------------------------- listening
 
-	/** Hold-to-talk with Whisper: starts recording from the default microphone. */
+	/** The microphone being opened or recording; null when not recording. Completes with null if it couldn't open. */
+	private volatile CompletableFuture<TargetDataLine> micReady;
+
+	/** Hold-to-talk with Whisper: starts recording from the default microphone (opened in the background). */
 	public boolean startRecording(Consumer<String> onError) {
-		if (mic != null) return true;
+		if (micReady != null) return true;
 		stopSpeaking();
 		// Start fetching Whisper now, so it's ready (or downloading) by the time you let go.
 		Downloads.program(Downloads.WHISPER, status);
 		whisperModel();
-		try {
-			TargetDataLine line = AudioSystem.getTargetDataLine(MIC_FORMAT);
-			line.open(MIC_FORMAT);
-			line.start();
-			ByteArrayOutputStream buf = new ByteArrayOutputStream();
-			recorded = buf;
+		ByteArrayOutputStream buf = new ByteArrayOutputStream();
+		recorded = buf;
+		CompletableFuture<TargetDataLine> ready = new CompletableFuture<>();
+		micReady = ready;
+		Async.POOL.execute(() -> {
+			TargetDataLine line;
+			try {
+				line = AudioSystem.getTargetDataLine(MIC_FORMAT);
+				line.open(MIC_FORMAT);
+				line.start();
+			} catch (Exception e) {
+				ready.complete(null);
+				onError.accept("Couldn't open your microphone: " + e.getMessage() + ". Check Windows Settings > Privacy > Microphone, and that Java/Minecraft is allowed to use it.");
+				return;
+			}
 			mic = line;
-			Thread t = new Thread(() -> {
-				byte[] chunk = new byte[3200];
-				long max = (long) MIC_FORMAT.getFrameRate() * 2 * 30; // 30 seconds
-				while (line.isOpen() && buf.size() < max) {
-					int n = line.read(chunk, 0, chunk.length);
-					if (n <= 0) break;
-					synchronized (buf) {
-						buf.write(chunk, 0, n);
-					}
+			ready.complete(line);
+			byte[] chunk = new byte[3200];
+			long max = (long) MIC_FORMAT.getFrameRate() * 2 * 30; // 30 seconds
+			while (line.isOpen() && buf.size() < max) {
+				int n = line.read(chunk, 0, chunk.length);
+				if (n <= 0) break;
+				synchronized (buf) {
+					buf.write(chunk, 0, n);
 				}
-			}, "claude-companion-mic");
-			t.setDaemon(true);
-			t.start();
-			return true;
-		} catch (Exception e) {
-			mic = null;
-			onError.accept("Couldn't open your microphone: " + e.getMessage() + ". Check Windows Settings > Privacy > Microphone, and that Java/Minecraft is allowed to use it.");
-			return false;
-		}
+			}
+		});
+		return true;
 	}
 
 	/** Stops recording and turns it into text. onText gets "" if nothing was understood. */
 	public void stopRecording(Consumer<String> onText, Consumer<String> onError) {
-		TargetDataLine line = mic;
+		CompletableFuture<TargetDataLine> ready = micReady;
 		ByteArrayOutputStream buf = recorded;
-		mic = null;
+		micReady = null;
 		recorded = null;
-		if (line == null || buf == null) return;
+		mic = null;
+		if (ready == null || buf == null) return;
+		Async.POOL.execute(() -> transcribe(ready, buf, onText, onError));
+	}
+
+	/** Runs in the background: stops the microphone, then Whisper turns the recording into text. */
+	private void transcribe(CompletableFuture<TargetDataLine> ready, ByteArrayOutputStream buf, Consumer<String> onText, Consumer<String> onError) {
+		TargetDataLine line;
+		try {
+			line = ready.get(3, TimeUnit.SECONDS);
+		} catch (Exception e) {
+			line = null;
+		}
+		if (line == null) return; // the microphone never opened (the error was already shown)
 		line.stop();
 		line.close();
 		byte[] audio;
@@ -327,7 +353,7 @@ public final class Voice {
 			return;
 		}
 		CompletableFuture<Path> modelReady = whisperModel();
-		Downloads.program(Downloads.WHISPER, status).thenCombine(modelReady, (dir, model) -> {
+		Downloads.program(Downloads.WHISPER, status).thenCombineAsync(modelReady, (dir, model) -> {
 			try {
 				Path wav = Downloads.toolsDir().getParent().resolve("speech.wav");
 				try (AudioInputStream in = new AudioInputStream(new ByteArrayInputStream(audio), MIC_FORMAT, audio.length / 2)) {
@@ -353,7 +379,7 @@ public final class Voice {
 			} finally {
 				listening = null;
 			}
-		}).thenAccept(onText).exceptionally(e -> {
+		}, Async.POOL).thenAccept(onText).exceptionally(e -> {
 			ClaudeCompanionClient.LOG.warn("Whisper failed", e);
 			onError.accept("Speech recognition failed: " + rootMessage(e)
 					+ " If it says a DLL is missing, install the Microsoft Visual C++ Redistributable (x64).");
@@ -427,7 +453,7 @@ public final class Voice {
 				} finally {
 					listening = null;
 				}
-			});
+			}, Async.POOL);
 		} catch (IOException e) {
 			onError.accept("Couldn't start speech recognition: " + e.getMessage());
 		}
@@ -467,7 +493,7 @@ public final class Voice {
 			} catch (IOException e) {
 				return "";
 			}
-		});
+		}, Async.POOL);
 	}
 
 	private static String read(InputStream s) throws IOException {

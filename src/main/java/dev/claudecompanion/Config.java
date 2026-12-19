@@ -43,7 +43,7 @@ public final class Config {
 	/** Command for buy orders; {item} is replaced with the item. No leading slash. */
 	public String ordersCommand = "orders {item}";
 	/** How many auction house pages a price check reads per item (1 to 10). More pages cost more tokens. */
-	public int ahPages = 4;
+	public int ahPages = 3;
 	/** Claude may suggest server commands; each one runs only after you confirm it. */
 	public boolean suggestCommands = true;
 	/** Show waypoint highlights in the world. */
@@ -89,6 +89,7 @@ public final class Config {
 			c.ahCommand = p.getProperty("ahCommand", c.ahCommand).trim();
 			c.ordersCommand = p.getProperty("ordersCommand", c.ordersCommand).trim();
 			c.whisperModel = p.getProperty("whisperModel", c.whisperModel).trim();
+			if (integer(p, "settingsVersion", 1) < 3) c.ahPages = 3; // 0.13.x saved 4
 			if (integer(p, "settingsVersion", 1) < 2) {
 				// Before 0.3.0 there were only Windows voices: move to the natural voice.
 				if (c.voiceName.isBlank()) c.voiceName = Voice.DEFAULT_VOICE;
@@ -122,7 +123,7 @@ public final class Config {
 		p.setProperty("ahCommand", ahCommand);
 		p.setProperty("ordersCommand", ordersCommand);
 		p.setProperty("whisperModel", whisperModel);
-		p.setProperty("settingsVersion", "2");
+		p.setProperty("settingsVersion", "3");
 		try {
 			Files.createDirectories(file.getParent());
 			try (Writer w = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
