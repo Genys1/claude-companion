@@ -145,7 +145,7 @@ public final class Waypoints {
 	// ---------------------------------------------------------------- storage
 
 	/** Which server or world we're in, as a file name. Null on the menu screen. */
-	private static String key(Minecraft mc) {
+	static String key(Minecraft mc) {
 		if (mc.level == null) return null;
 		String k;
 		if (mc.getSingleplayerServer() != null) {

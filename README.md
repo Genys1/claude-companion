@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.9.1.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.9.1.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.10.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.10.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.9.1.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.10.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -88,6 +88,29 @@ Each time you ask, Claude gets:
 - A screenshot, only when you ask it to look
 
 Claude can also **suggest a command**, like "take me home" → `/home base`. It shows the command in chat, and it **only runs if you press Y or click [Run]**. It never runs one by itself. The suggestion expires after 30 seconds. You can turn this off in settings ("Commands").
+
+## Schematics
+
+Shows a build from a schematic file as a see-through preview in the world, like Litematica, so you can build it block by block. It only shows things: it never places blocks for you.
+
+1. Put `.litematic`, `.schem` (WorldEdit) or `.nbt` (structure block) files in `claude-companion\schematics` (type `/claude schematic folder` to open it). Files in Litematica's `schematics` folder work too.
+2. Stand where the build's corner should go and type `/claude schematic load <name>`, or ask Claude: "load my house schematic here".
+3. Build it:
+   - **Aqua** blocks still need placing, **red** ones are the wrong block, **orange** ones face the wrong way
+   - Look at a block and the bar above your hotbar says what goes there ("Place: Oak Stairs (facing north)")
+   - Ask Claude "what do I still need?" for the materials left (in stacks, compared with your inventory) and which layer to do next
+
+| Command | What it does |
+|---|---|
+| `/claude schematics` | List files and show the loaded one |
+| `/claude schematic load <name>` | Load a schematic at your feet |
+| `/claude schematic here` | Move it to where you stand |
+| `/claude schematic rotate` | Turn it 90 degrees |
+| `/claude schematic up` / `down` / `all` | Show one layer at a time, or all |
+| `/claude schematic materials` | Blocks still needed |
+| `/claude schematic unload` | Remove it |
+
+The loaded schematic is saved per server, so it's still there next time you join.
 
 ## Voice
 

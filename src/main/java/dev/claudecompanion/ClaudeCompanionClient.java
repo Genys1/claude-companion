@@ -73,6 +73,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private boolean openSettingsNextTick;
 	private Memory memory;
 	private Waypoints waypoints;
+	private Schematics schematics;
 
 	/** The talk key is held while a menu (auction house, chest...) is open. */
 	private boolean menuTalkDown;
@@ -82,7 +83,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private long lastDeathTip;
 
 	/** Tags Claude can put in a reply; the mod acts on them and hides them. */
-	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS|WAYPOINT_ADD|WAYPOINT_EDIT|WAYPOINT_DELETE|COMMAND|PRICE)\\s*:\\s*(.*?)\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS|WAYPOINT_ADD|WAYPOINT_EDIT|WAYPOINT_DELETE|COMMAND|PRICE|SCHEMATIC_LOAD|SCHEMATIC_MOVE|SCHEMATIC_ROTATE|SCHEMATIC_LAYER|SCHEMATIC_UNLOAD)\\s*(?::\\s*(.*?))?\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 	private static final String RULES = """
 			[How to reply]
 			Plain text, 1 to 3 short sentences: it's shown in chat and read aloud. You may add these tags; the mod acts on them and hides them:
@@ -94,6 +95,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			[[WAYPOINT_EDIT: name | new name | x y z | color]] changes a waypoint; write - for parts that stay the same.
 			[[WAYPOINT_DELETE: name]] deletes a waypoint. Only add, edit or delete waypoints when the player asks.
 			[[COMMAND: command]] suggests one server command (without the slash), like "home base" or "sell all". It only runs if the player confirms it, so use it when they ask you to do something a command can do. Use a command from the server's command list. Never suggest commands that give away money or items unless the player clearly asked for exactly that.
+			[[SCHEMATIC_LOAD: file | x y z]] loads a schematic file from the list as a see-through preview with its lowest corner at x y z (leave out the position for the player's feet). [[SCHEMATIC_MOVE: x y z]] moves it, [[SCHEMATIC_ROTATE: 90]] turns it clockwise, [[SCHEMATIC_LAYER: y]] shows only one layer (or "all", "up", "down"), [[SCHEMATIC_UNLOAD]] removes it. Only when the player asks. You can't place blocks: help them build by saying what's left, which materials they need (in stacks) and which layer to do next.
 			Auction house listings mix single items and stacks, so whenever you talk about prices, work out the price for ONE item in each listing (price divided by amount) and always give both the price for 1 and for 64 (a full stack).
 			Answer what the player asked; don't bring up other things unless they matter right now. Help the player make money and win PvP fights with advice when asked. Never suggest cheats, macros, dupes, alts for exploits or anything against server rules.
 
@@ -128,10 +130,12 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		ClaudeBridge.writeDefaultInstructions(workDir);
 		memory = new Memory(workDir);
 		waypoints = new Waypoints(workDir, config);
+		schematics = new Schematics(workDir, FabricLoader.getInstance().getGameDir());
 		// Waypoint highlights are drawn with the game's own in-world drawing ("gizmos"), every frame.
 		LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> {
 			try (var collecting = ctx.levelRenderer().collectPerFrameRenderThreadGizmos()) {
 				waypoints.draw(Minecraft.getInstance());
+				schematics.draw(Minecraft.getInstance());
 			}
 		});
 		bridge = new ClaudeBridge(config, workDir);
@@ -293,6 +297,48 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 							c.getSource().sendFeedback(say(waypoints.setVisible(Minecraft.getInstance(), StringArgumentType.getString(c, "name"), true)));
 							return 1;
 						}))))
+				.then(ClientCommands.literal("schematics").executes(c -> {
+					c.getSource().sendFeedback(say(schematics.describe(Minecraft.getInstance()).strip()));
+					return 1;
+				}))
+				.then(ClientCommands.literal("schematic")
+						.then(ClientCommands.literal("load").then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(c -> {
+							c.getSource().sendFeedback(say(schematics.load(Minecraft.getInstance(), StringArgumentType.getString(c, "name"), null)));
+							return 1;
+						})))
+						.then(ClientCommands.literal("here").executes(c -> {
+							Minecraft mc = Minecraft.getInstance();
+							if (mc.player != null) c.getSource().sendFeedback(say(schematics.move(mc.player.blockPosition())));
+							return 1;
+						}))
+						.then(ClientCommands.literal("rotate").executes(c -> {
+							c.getSource().sendFeedback(say(schematics.rotate(1)));
+							return 1;
+						}))
+						.then(ClientCommands.literal("up").executes(c -> {
+							c.getSource().sendFeedback(say(schematics.stepLayer(1)));
+							return 1;
+						}))
+						.then(ClientCommands.literal("down").executes(c -> {
+							c.getSource().sendFeedback(say(schematics.stepLayer(-1)));
+							return 1;
+						}))
+						.then(ClientCommands.literal("all").executes(c -> {
+							c.getSource().sendFeedback(say(schematics.layer(null)));
+							return 1;
+						}))
+						.then(ClientCommands.literal("materials").executes(c -> {
+							c.getSource().sendFeedback(say(schematics.materials(Minecraft.getInstance()).strip()));
+							return 1;
+						}))
+						.then(ClientCommands.literal("unload").executes(c -> {
+							c.getSource().sendFeedback(say(schematics.unload()));
+							return 1;
+						}))
+						.then(ClientCommands.literal("folder").executes(c -> {
+							openFolder(schematics.folder());
+							return 1;
+						})))
 				.then(ClientCommands.literal("memory").executes(c -> {
 					openFile(memory.file());
 					return 1;
@@ -341,6 +387,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	private void tick(Minecraft mc) {
 		companion.tick(mc, config.showCompanion);
+		schematics.tick(mc);
 
 		if (openSettingsNextTick) {
 			openSettingsNextTick = false;
@@ -594,6 +641,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		} else {
 			prompt.append("[Game info]\n").append(GameContext.describe(mc)).append('\n');
 			prompt.append("[Waypoints on this server]\n").append(waypoints.describe(mc)).append('\n');
+			prompt.append("[Schematics]\n").append(schematics.describe(mc)).append('\n');
 			String sidebar = GameContext.describeSidebar(mc);
 			if (sidebar != null) prompt.append("[Scoreboard sidebar]\n").append(sidebar).append('\n');
 			if (GameContext.enderChest() != null && GameContext.describeMenu(mc) == null) {
@@ -668,7 +716,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		int remembered = 0;
 		while (m.find()) {
 			String kind = m.group(1).toUpperCase(Locale.ROOT);
-			String value = m.group(2).strip();
+			String value = m.group(2) == null ? "" : m.group(2).strip();
 			switch (kind) {
 				case "REMEMBER" -> {
 					memory.remember(value);
@@ -679,6 +727,9 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					if (allowCommands && !opened && config.menuCommands) {
 						opened = openMarket(mc, kind.equals("AH") ? config.ahCommand : config.ordersCommand, value);
 					}
+				}
+				case "SCHEMATIC_LOAD", "SCHEMATIC_MOVE", "SCHEMATIC_ROTATE", "SCHEMATIC_LAYER", "SCHEMATIC_UNLOAD" -> {
+					if (allowCommands) chat(mc, say(schematicTag(mc, kind, value)));
 				}
 				case "PRICE" -> {
 					if (allowCommands && !opened && config.menuCommands && openMarket(mc, config.ahCommand, value)) {
@@ -733,6 +784,45 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		mc.getConnection().sendCommand(cmd);
 	}
 
+	/** Carries out a schematic tag from Claude and returns what happened. */
+	private String schematicTag(Minecraft mc, String kind, String value) {
+		String[] parts = value.split("\\|", -1);
+		for (int i = 0; i < parts.length; i++) parts[i] = parts[i].strip();
+		switch (kind) {
+			case "SCHEMATIC_LOAD" -> {
+				BlockPos at = parts.length > 1 ? Waypoints.parsePos(parts[1]) : null;
+				return schematics.load(mc, parts[0], at);
+			}
+			case "SCHEMATIC_MOVE" -> {
+				BlockPos to = Waypoints.parsePos(parts[0]);
+				if (to == null && mc.player != null) to = mc.player.blockPosition();
+				return to == null ? "Where should it go?" : schematics.move(to);
+			}
+			case "SCHEMATIC_ROTATE" -> {
+				int degrees = 90;
+				try {
+					if (!parts[0].isEmpty()) degrees = Integer.parseInt(parts[0].replaceAll("[^0-9-]", ""));
+				} catch (NumberFormatException ignored) {
+				}
+				return schematics.rotate(Math.floorDiv(degrees, 90));
+			}
+			case "SCHEMATIC_LAYER" -> {
+				String v = parts[0].toLowerCase(Locale.ROOT);
+				if (v.isEmpty() || v.equals("all")) return schematics.layer(null);
+				if (v.equals("up") || v.equals("next")) return schematics.stepLayer(1);
+				if (v.equals("down")) return schematics.stepLayer(-1);
+				try {
+					return schematics.layer(Integer.parseInt(v.replaceAll("[^0-9-]", "")));
+				} catch (NumberFormatException e) {
+					return "Which layer? Give a y level or all.";
+				}
+			}
+			default -> {
+				return schematics.unload();
+			}
+		}
+	}
+
 	/** Carries out a waypoint tag from Claude and returns what happened. */
 	private String waypointTag(Minecraft mc, String kind, String value) {
 		String[] parts = value.split("\\|", -1);
@@ -774,6 +864,18 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		chat(mc, say("Opening /" + cmd));
 		mc.getConnection().sendCommand(cmd);
 		return true;
+	}
+
+	static void openFolder(Path dir) {
+		try {
+			Files.createDirectories(dir);
+			String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+			if (os.contains("win")) new ProcessBuilder("explorer.exe", dir.toString()).start();
+			else if (os.contains("mac")) new ProcessBuilder("open", dir.toString()).start();
+			else new ProcessBuilder("xdg-open", dir.toString()).start();
+		} catch (Exception e) {
+			LOG.warn("Could not open {}", dir, e);
+		}
 	}
 
 	static void openFile(Path file) {
