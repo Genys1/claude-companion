@@ -74,6 +74,9 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private Memory memory;
 	private Waypoints waypoints;
 	private Schematics schematics;
+	private final Perception perception = new Perception();
+	/** A screen to open on the next tick (opening one from a chat command needs the chat screen closed first). */
+	private Screen openNext;
 
 	/** The talk key is held while a menu (auction house, chest...) is open. */
 	private boolean menuTalkDown;
@@ -159,7 +162,9 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		});
 
 		ClientReceiveMessageEvents.CHAT.register((message, signed, sender, params, time) -> context.addChatLine(message.getString()));
+		net.fabricmc.fabric.api.event.client.player.ClientPlayerBlockBreakEvents.AFTER.register((level, player, pos, state) -> perception.onBlockBroken(state));
 		ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+			perception.onServerMessage(message, overlay);
 			if (!overlay) context.addChatLine(message.getString());
 		});
 
@@ -297,6 +302,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 							c.getSource().sendFeedback(say(waypoints.setVisible(Minecraft.getInstance(), StringArgumentType.getString(c, "name"), true)));
 							return 1;
 						}))))
+				.then(ClientCommands.literal("debug").executes(c -> {
+					openNext = new PerceptionDebugScreen(() -> debugLines(Minecraft.getInstance()));
+					return 1;
+				}))
 				.then(ClientCommands.literal("schematics").executes(c -> {
 					c.getSource().sendFeedback(say(schematics.describe(Minecraft.getInstance()).strip()));
 					return 1;
@@ -379,7 +388,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	private int help(CommandContext<FabricClientCommandSource> c) {
 		String key = talkKey.getTranslatedKeyMessage().getString();
-		c.getSource().sendFeedback(say("Talk to me by typing  @claude <message>  or  /claude <message>, type /claude alone for talk mode (all chat goes to me), or press "
+		c.getSource().sendFeedback(say("/claude debug shows everything I can see. Talk to me by typing  @claude <message>  or  /claude <message>, type /claude alone for talk mode (all chat goes to me), or press "
 				+ key + " to speak (hold it while you talk). Only you see my replies: nothing goes to the server. "
 				+ "Hold " + key + " in the auction house or a shop to ask about it. /claude waypoint add <name> marks the block you look at, /claude waypoints lists them, /claude kit rates your PvP kit, /claude memory opens my notebook, /claude settings opens settings, /claude stop stops me."));
 		return 1;
@@ -388,6 +397,12 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private void tick(Minecraft mc) {
 		companion.tick(mc, config.showCompanion);
 		schematics.tick(mc);
+		perception.tick(mc);
+		if (openNext != null) {
+			Screen next = openNext;
+			openNext = null;
+			mc.gui.setScreen(next);
+		}
 
 		if (openSettingsNextTick) {
 			openSettingsNextTick = false;
@@ -638,9 +653,13 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		prompt.append("[Your notebook]\n").append(notes.isEmpty() ? "(empty)" : notes).append("\n\n");
 		if (deathTip && deathSnapshot != null) {
 			prompt.append("[Game info at the moment of death]\n").append(deathSnapshot).append('\n');
+			prompt.append("[What happened just before, oldest first]\n").append(perception.describeEvents(15)).append('\n');
 		} else {
 			prompt.append("[Game info]\n").append(GameContext.describe(mc)).append('\n');
 			prompt.append("[Waypoints on this server]\n").append(waypoints.describe(mc)).append('\n');
+			prompt.append("[Recent events, oldest first]\n").append(perception.describeEvents(20)).append('\n');
+			String tab = perception.describeTabList(mc);
+			if (tab != null) prompt.append("[Tab list]\n").append(tab).append('\n');
 			prompt.append("[Schematics]\n").append(schematics.describe(mc)).append('\n');
 			String sidebar = GameContext.describeSidebar(mc);
 			if (sidebar != null) prompt.append("[Scoreboard sidebar]\n").append(sidebar).append('\n');
@@ -782,6 +801,34 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		if (cmd == null || mc.getConnection() == null) return;
 		chat(mc, say("Running /" + cmd));
 		mc.getConnection().sendCommand(cmd);
+	}
+
+	/** Everything the companion currently knows, for /claude debug. */
+	private List<String> debugLines(Minecraft mc) {
+		List<String> out = new ArrayList<>();
+		if (mc.player == null || mc.level == null) {
+			out.add("Join a world to see what I detect.");
+			return out;
+		}
+		java.util.function.BiConsumer<String, String> section = (title, text) -> {
+			out.add("[" + title + "]");
+			if (text == null || text.isBlank()) out.add("  (nothing)");
+			else for (String l : text.strip().split("\n")) out.add("  " + l);
+			out.add("");
+		};
+		section.accept("Game state", GameContext.describe(mc));
+		section.accept("Perception", String.join("\n", perception.stateLines()));
+		section.accept("Recent events, oldest first", perception.describeEvents(60));
+		section.accept("Scoreboard sidebar", GameContext.describeSidebar(mc));
+		section.accept("Tab list", perception.describeTabList(mc));
+		section.accept("Recent chat", String.join("\n", context.recentChat()));
+		section.accept("Waypoints", waypoints.describe(mc));
+		section.accept("Schematics", schematics.describe(mc));
+		section.accept("Ender chest, as last seen", GameContext.enderChest());
+		section.accept("Installed mods", GameContext.describeMods());
+		String commands = GameContext.describeCommands(mc);
+		section.accept("Server commands", commands);
+		return out;
 	}
 
 	/** Carries out a schematic tag from Claude and returns what happened. */

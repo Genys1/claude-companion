@@ -86,7 +86,9 @@ public final class GameContext {
 			b.append("Looking at: nothing nearby (sky or far away)\n");
 		}
 
-		List<Entity> near = level.getEntities(p, p.getBoundingBox().inflate(24), e -> e.getId() >= 0 && e.isAlive());
+		// Players only when you can actually see them (line of sight, not invisible): no info through walls.
+		List<Entity> near = level.getEntities(p, p.getBoundingBox().inflate(24), e -> e.getId() >= 0 && e.isAlive() && !e.isInvisible()
+				&& (!(e instanceof Player) || p.hasLineOfSight(e)));
 		near.sort(Comparator.comparingDouble(e -> e.distanceToSqr(p)));
 		if (!near.isEmpty()) {
 			b.append("Nearby (closest first): ");

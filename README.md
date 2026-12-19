@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.10.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.10.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.11.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.11.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.10.0.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.11.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -60,6 +60,16 @@ One waypoint can cover more than one block. Ask "mark my farm from 90 63 190 to 
 - **Or use commands:** `/claude waypoint add <name>` marks the block you're looking at (or the one you're standing on), plus `/claude waypoint delete|hide|show <name>` and `/claude waypoints` to list them.
 - Each waypoint **highlights its block** with a coloured outline and a label with its name and distance, visible through walls. When it's too far to draw, the label floats in its direction.
 - Waypoints are saved per server and per singleplayer world, in `claude-companion/waypoints/`. Turn the highlights off with **Waypoints** in settings.
+
+## What Claude notices (events)
+
+The mod watches for things that happen and keeps the last 60 as short lines: blocks you mine, items you pick up or use, damage (and from what), eating and hunger, opening and closing containers (and what you took or put in), deaths, respawns, dimension changes, players coming into view, hostile mobs close by, weather and day/night changes, server messages and big changes in the tab list. Repeats are merged ("Mined 40x Stone").
+
+These events are added to your next question, so Claude knows what you've been doing. Nothing is sent to Claude by itself: it all stays on your PC until you ask something.
+
+Players only count when you can actually see them (line of sight, not invisible), so Claude never gets information through walls.
+
+Type `/claude debug` to see everything the mod currently detects: game state, events, scoreboard, tab list, chat, waypoints, schematics, mods and server commands.
 
 ## Price checks
 
@@ -126,6 +136,7 @@ The loaded schematic is saved per server, so it's still there next time you join
 | Command | What it does |
 |---|---|
 | `@claude <message>` / `@c <message>` / `/claude <message>` | Ask Claude |
+| `/claude debug` | Show everything the mod currently detects |
 | `/claude` | Talk mode on/off: everything you type in chat goes to Claude, not the server |
 | **B** key (hold) | Talk to Claude: hold while you speak, let go to send |
 | **J** key | Show or hide the companion |
