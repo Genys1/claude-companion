@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.16.1.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.16.1.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.16.2.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.16.2.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.16.1.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.16.2.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex

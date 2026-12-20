@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -480,10 +479,21 @@ public final class Voice {
 		return t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
 	}
 
+	/**
+	 * Runs a short PowerShell script given as plain, readable text on one line. (Not -EncodedCommand with
+	 * -ExecutionPolicy Bypass: virus scanners flag files that start PowerShell that way.) The scripts use no
+	 * double quotes, so the argument passes through Windows unchanged; stdin stays free for the text to speak.
+	 */
 	private static Process powershell(String script) throws IOException {
-		String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
-		return new ProcessBuilder(List.of("powershell.exe", "-NoProfile", "-NonInteractive",
-				"-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded)).start();
+		StringBuilder line = new StringBuilder();
+		for (String l : script.strip().split("\\R")) {
+			String t = l.strip();
+			if (t.isEmpty()) continue;
+			if (line.length() > 0) line.append(line.charAt(line.length() - 1) == '{' || t.startsWith("}") ? " " : "; ");
+			line.append(t);
+		}
+		if (line.indexOf("\"") >= 0) throw new IOException("PowerShell script must not contain double quotes");
+		return new ProcessBuilder(List.of("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", line.toString())).start();
 	}
 
 	private static CompletableFuture<String> readAsync(InputStream s) {
