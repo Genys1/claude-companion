@@ -69,6 +69,7 @@ final class OrderBot {
 	private int steps;
 	private boolean chest, empty, item, amount, price, confirmed, searchPending, anvilPending;
 	private int confirmClicks;
+	private int gapTicks;
 	/** What the last clicked button asked for: "item", "amount" or "price". */
 	private String asked;
 	private String lastAction = "";
@@ -157,6 +158,14 @@ final class OrderBot {
 					ticks = 0;
 					return;
 				}
+				// Between server screens (a dialog closes, then the next one opens) there's a short gap: wait it out.
+				boolean between = screen == null || screen instanceof HoldScreen
+						|| screen instanceof net.minecraft.client.gui.screens.dialog.WaitingForResponseScreen;
+				if (between && !confirmed) {
+					if (++gapTicks > 100) stop(mc, "the menu closed after " + lastAction + " and nothing new opened");
+					return;
+				}
+				gapTicks = 0;
 				if (++ticks >= 8) act(mc);
 			}
 			case 3 -> {
@@ -167,6 +176,7 @@ final class OrderBot {
 	}
 
 	private void waitForChange(Minecraft mc) {
+		gapTicks = 0;
 		lastSig = signature(mc);
 		phase = 1;
 		ticks = 0;
