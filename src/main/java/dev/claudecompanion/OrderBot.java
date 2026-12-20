@@ -68,6 +68,7 @@ final class OrderBot {
 	private String lastSig;
 	private int steps;
 	private boolean chest, empty, item, amount, price, confirmed, searchPending, anvilPending;
+	private int confirmClicks;
 	/** What the last clicked button asked for: "item", "amount" or "price". */
 	private String asked;
 	private String lastAction = "";
@@ -112,6 +113,7 @@ final class OrderBot {
 		ticks = 0;
 		steps = 0;
 		chest = empty = item = amount = price = confirmed = searchPending = anvilPending = false;
+		confirmClicks = 0;
 		asked = null;
 		note("=== Order " + order);
 	}
@@ -178,6 +180,24 @@ final class OrderBot {
 			return;
 		}
 		if (confirmed) {
+			// Some servers ask twice (e.g. a review screen after the form): confirm once more if the numbers still match.
+			if (confirmClicks < 2 && screen instanceof AbstractContainerScreen<?> menu) {
+				List<Slot> own = new ArrayList<>();
+				for (Slot sl : menu.getMenu().slots) if (sl.container != mc.player.getInventory()) own.add(sl);
+				Slot again = button(own, CONFIRM);
+				if (again != null && check(mc, menu, own) == null) {
+					confirmClicks++;
+					click(mc, menu, again.index, "confirm (" + name(again.getItem()) + ")");
+					return;
+				}
+			} else if (confirmClicks < 2 && screen instanceof net.minecraft.client.gui.screens.dialog.DialogScreen<?> dialog) {
+				var again = dialogButton(dialog, CONFIRM);
+				if (again != null && checkText(dialogText(dialog)) == null) {
+					confirmClicks++;
+					press(mc, again, "confirm (" + again.getMessage().getString() + ")");
+					return;
+				}
+			}
 			finishOrder(mc);
 			return;
 		}
@@ -185,7 +205,9 @@ final class OrderBot {
 			stop(mc, "the menu closed after " + lastAction);
 			return;
 		}
-		if (screen instanceof AbstractSignEditScreen sign) {
+		if (screen instanceof net.minecraft.client.gui.screens.dialog.DialogScreen<?> dialog) {
+			dialogStep(mc, dialog);
+		} else if (screen instanceof AbstractSignEditScreen sign) {
 			typeOnSign(mc, sign);
 		} else if (screen instanceof AnvilScreen anvil) {
 			typeInAnvil(mc, anvil);
@@ -297,6 +319,7 @@ final class OrderBot {
 			return;
 		}
 		confirmed = true;
+		confirmClicks = 1;
 		click(mc, menu, confirm.index, "confirm (" + name(confirm.getItem()) + ")");
 	}
 
@@ -311,6 +334,11 @@ final class OrderBot {
 				text.append(name(s.getItem())).append('\n');
 			}
 		}
+		return checkText(text.toString());
+	}
+
+	/** The amount, and the price each or the total, must appear in this text. Null when they do. */
+	private String checkText(String text) {
 		List<Double> numbers = new ArrayList<>();
 		Matcher m = NUMBER.matcher(text);
 		while (m.find()) {
@@ -346,6 +374,159 @@ final class OrderBot {
 		lastAction = "clicking " + what;
 		note("Click slot " + slot + ": " + what);
 		mc.gameMode.handleContainerInput(menu.getMenu().containerId, slot, 0, ContainerInput.PICKUP, mc.player);
+		waitForChange(mc);
+	}
+
+	// ------------------------------------------------------------------ dialogs (the newer server forms)
+
+	/**
+	 * DonutSMP's "Choose Item" is a dialog: a Search box, a Search button and a button per item. Type the item's
+	 * name, press Search, then press the button with exactly that name. Amount and price boxes are filled the same
+	 * way; the confirm button is only pressed once both are typed and showing.
+	 */
+	private void dialogStep(Minecraft mc, net.minecraft.client.gui.screens.dialog.DialogScreen<?> dialog) {
+		List<EditBox> boxes = new ArrayList<>();
+		List<net.minecraft.client.gui.components.AbstractButton> buttons = new ArrayList<>();
+		collect(dialog.children(), boxes, buttons);
+
+		if (!item) {
+			// Results: the button named exactly like the item (then one that starts with it).
+			net.minecraft.client.gui.components.AbstractButton pick = null;
+			for (var b : buttons) if (b.getMessage().getString().strip().equalsIgnoreCase(order.name())) pick = b;
+			if (pick == null && searchPending) {
+				for (var b : buttons) {
+					String n = b.getMessage().getString().strip().toLowerCase(Locale.ROOT);
+					if (n.startsWith(order.name().toLowerCase(Locale.ROOT)) && !NEVER.matcher(n).find()) {
+						pick = b;
+						break;
+					}
+				}
+			}
+			if (pick != null) {
+				item = true;
+				press(mc, pick, "the " + pick.getMessage().getString() + " button");
+				return;
+			}
+			if (searchPending && boxes.stream().anyMatch(b -> b.getValue().equalsIgnoreCase(order.name()))) {
+				stop(mc, "the search found no button called " + order.name());
+				return;
+			}
+			if (boxes.isEmpty()) {
+				stop(mc, "I couldn't find " + order.name() + " or a search box here");
+				return;
+			}
+			EditBox box = boxes.get(0);
+			for (EditBox b : boxes) if (SEARCH.matcher(b.getMessage().getString()).find()) box = b;
+			box.setValue(order.name());
+			note("Typed " + order.name() + " in \"" + box.getMessage().getString() + "\"");
+			var search = dialogButton(dialog, Pattern.compile("(?i)^\\W*search\\W*$"));
+			if (search == null) search = dialogButton(dialog, Pattern.compile("(?i)search"));
+			if (search == null) {
+				stop(mc, "I typed the name but there's no Search button");
+				return;
+			}
+			searchPending = true;
+			press(mc, search, "Search");
+			return;
+		}
+
+		// Amount / price boxes.
+		boolean typed = false;
+		for (EditBox b : boxes) {
+			String label = b.getMessage().getString();
+			String value = null;
+			if (PRICE.matcher(label).find()) {
+				value = plain(order.price());
+				price = true;
+			} else if (AMOUNT.matcher(label).find()) {
+				value = Integer.toString(order.amount());
+				amount = true;
+			} else if (boxes.size() == 1) {
+				value = valueFor(label);
+			} else if (boxes.size() == 2) {
+				// Two unlabelled boxes: amount first, then price.
+				boolean first = b == boxes.get(0);
+				value = first ? Integer.toString(order.amount()) : plain(order.price());
+				if (first) amount = true;
+				else price = true;
+			}
+			if (value != null && !b.getValue().equals(value)) {
+				b.setValue(value);
+				typed = true;
+				note("Typed " + value + " in \"" + label + "\"");
+			}
+		}
+		var confirm = dialogButton(dialog, CONFIRM);
+		if (confirm != null && amount && price) {
+			String problem = checkText(dialogText(dialog));
+			if (problem != null) {
+				stop(mc, problem + ", so I didn't confirm. Check the numbers and confirm it yourself, or press Esc");
+				return;
+			}
+			confirmed = true;
+			confirmClicks = 1;
+			press(mc, confirm, "confirm (" + confirm.getMessage().getString() + ")");
+			return;
+		}
+		// Not everything is typed yet: go to the next form, or open the amount/price form.
+		var next = typed ? dialogButton(dialog, NEXT) : null;
+		if (next == null && !amount) next = dialogButton(dialog, AMOUNT);
+		if (next == null && !price) next = dialogButton(dialog, PRICE);
+		if (next == null) next = dialogButton(dialog, NEXT);
+		if (next == null && confirm != null && !boxes.isEmpty()) next = confirm; // a form with one box and "Confirm"
+		if (next == null) {
+			stop(mc, "I don't know which button to press on \"" + dialog.getTitle().getString() + "\"");
+			return;
+		}
+		if (next == confirm && (!amount || !price)) note("Pressing " + confirm.getMessage().getString() + " to go on (amount " + amount + ", price " + price + ")");
+		if (next == confirm && amount && price) {
+			confirmed = true;
+			confirmClicks = 1;
+		}
+		press(mc, next, next.getMessage().getString());
+	}
+
+	private static final Pattern NEXT = Pattern.compile("(?i)next|continue|\\bok\\b|submit|\\bset\\b|save|apply");
+
+	private static void collect(List<? extends net.minecraft.client.gui.components.events.GuiEventListener> list, List<EditBox> boxes,
+			List<net.minecraft.client.gui.components.AbstractButton> buttons) {
+		for (var e : list) {
+			if (e instanceof EditBox b) boxes.add(b);
+			else if (e instanceof net.minecraft.client.gui.components.AbstractButton b && b.isActive()) buttons.add(b);
+			if (e instanceof net.minecraft.client.gui.components.events.ContainerEventHandler c && !(e instanceof Screen)) collect(c.children(), boxes, buttons);
+		}
+	}
+
+	private net.minecraft.client.gui.components.AbstractButton dialogButton(Screen dialog, Pattern p) {
+		List<EditBox> boxes = new ArrayList<>();
+		List<net.minecraft.client.gui.components.AbstractButton> buttons = new ArrayList<>();
+		collect(dialog.children(), boxes, buttons);
+		for (var b : buttons) {
+			String n = b.getMessage().getString();
+			if (p.matcher(n).find() && !NEVER.matcher(n).find() && !n.equalsIgnoreCase(order.name())) return b;
+		}
+		return null;
+	}
+
+	/** Everything the dialog shows: title, text, typed values and button names. */
+	private static String dialogText(Screen dialog) {
+		StringBuilder b = new StringBuilder(dialog.getTitle().getString()).append('\n');
+		textOf(dialog.children(), b);
+		return b.toString();
+	}
+
+	private static void textOf(List<? extends net.minecraft.client.gui.components.events.GuiEventListener> list, StringBuilder out) {
+		for (var e : list) {
+			if (e instanceof EditBox box) out.append(box.getMessage().getString()).append(": ").append(box.getValue()).append('\n');
+			else if (e instanceof net.minecraft.client.gui.components.AbstractWidget w) out.append(w.getMessage().getString()).append('\n');
+			if (e instanceof net.minecraft.client.gui.components.events.ContainerEventHandler c && !(e instanceof Screen)) textOf(c.children(), out);
+		}
+	}
+
+	private void press(Minecraft mc, net.minecraft.client.gui.components.AbstractButton button, String what) {
+		lastAction = "pressing " + what;
+		note("Press: " + what);
+		button.onPress(new net.minecraft.client.input.KeyEvent(257, 0, 0, false)); // like pressing Enter on it
 		waitForChange(mc);
 	}
 
@@ -489,6 +670,11 @@ final class OrderBot {
 				if (slot.container == mc.player.getInventory() || !slot.hasItem()) continue;
 				b.append('|').append(slot.index).append(':').append(slot.getItem().getCount()).append(name(slot.getItem()));
 			}
+		} else {
+			b.append('|').append(System.identityHashCode(s));
+			StringBuilder t = new StringBuilder();
+			textOf(s.children(), t);
+			b.append('|').append(t.toString().replaceAll("(?m)^.*: .*$", "")); // not what's typed in boxes
 		}
 		return b.toString();
 	}
@@ -512,6 +698,10 @@ final class OrderBot {
 				}
 				b.append('\n');
 			}
+		} else {
+			StringBuilder t = new StringBuilder();
+			textOf(s.children(), t);
+			for (String l : t.toString().split("\n")) if (!l.isBlank()) b.append("  ").append(l).append('\n');
 		}
 		return b.toString();
 	}
