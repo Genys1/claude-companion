@@ -52,6 +52,7 @@ final class OrderBot {
 	private static final Pattern SEARCH = Pattern.compile("(?i)search|select item|choose item|pick item|find item|set item|\\bitem\\b");
 	/** Buttons the bot never presses. */
 	private static final Pattern NEVER = Pattern.compile("(?i)cancel|back|close|exit|remove|delete|collect|refund|\\bsell|\\bfill|claim|previous|\\bprev\\b|\\bno\\b");
+	private static final Pattern NEW_ORDER = Pattern.compile("(?i)new order|create (a )?(new )?order|click to create");
 	private static final Pattern NUMBER = Pattern.compile("(\\d[\\d,]*(?:\\.\\d+)?)\\s*([kKmMbB])?");
 
 	private final Supplier<String> ordersCommand;
@@ -218,6 +219,14 @@ final class OrderBot {
 			return;
 		}
 		if (!empty) {
+			// DonutSMP: the "empty" spots are gray panes named "New Order" ("Click to create new order").
+			for (Slot s : own) {
+				if (s.hasItem() && NEW_ORDER.matcher(name(s.getItem()) + " " + lore(mc, s.getItem())).find()) {
+					empty = true;
+					click(mc, menu, s.index, "New Order");
+					return;
+				}
+			}
 			for (Slot s : own) {
 				if (!s.hasItem()) {
 					empty = true;
@@ -455,7 +464,17 @@ final class OrderBot {
 		return name(stack).equalsIgnoreCase(order.name());
 	}
 
-	private static String name(ItemStack s) {
+	private static String lore(Minecraft mc, ItemStack s) {
+		StringBuilder b = new StringBuilder();
+		try {
+			List<Component> lines = Screen.getTooltipFromItem(mc, s);
+			for (int i = 1; i < lines.size() && i < 6; i++) b.append(lines.get(i).getString()).append(' ');
+		} catch (Exception ignored) {
+		}
+		return b.toString();
+	}
+
+		private static String name(ItemStack s) {
 		return s.getHoverName().getString();
 	}
 
