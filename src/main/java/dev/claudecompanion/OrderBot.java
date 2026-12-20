@@ -70,6 +70,7 @@ final class OrderBot {
 	private boolean chest, empty, item, amount, price, confirmed, searchPending, anvilPending;
 	private int confirmClicks;
 	private int gapTicks;
+	private int searches;
 	/** What the last clicked button asked for: "item", "amount" or "price". */
 	private String asked;
 	private String lastAction = "";
@@ -115,6 +116,7 @@ final class OrderBot {
 		steps = 0;
 		chest = empty = item = amount = price = confirmed = searchPending = anvilPending = false;
 		confirmClicks = 0;
+		searches = 0;
 		asked = null;
 		note("=== Order " + order);
 	}
@@ -401,15 +403,15 @@ final class OrderBot {
 
 		if (!item) {
 			// Results: the button named exactly like the item (then one that starts with it).
+			// Result buttons show the item's icon in their text, so compare only the words ("Powered Rail", not "Rail").
 			net.minecraft.client.gui.components.AbstractButton pick = null;
-			for (var b : buttons) if (b.getMessage().getString().strip().equalsIgnoreCase(order.name())) pick = b;
-			if (pick == null && searchPending) {
-				for (var b : buttons) {
-					String n = b.getMessage().getString().strip().toLowerCase(Locale.ROOT);
-					if (n.startsWith(order.name().toLowerCase(Locale.ROOT)) && !NEVER.matcher(n).find()) {
-						pick = b;
-						break;
-					}
+			String want = words(order.name());
+			String id = words(order.itemId().replace("minecraft:", ""));
+			for (var b : buttons) {
+				String n = words(textOnly(b.getMessage()));
+				if (n.equals(want) || n.equals(id + " " + want) || n.equals("minecraft " + id + " " + want) || (!id.isEmpty() && n.equals(id))) {
+					pick = b;
+					break;
 				}
 			}
 			if (pick != null) {
@@ -417,8 +419,8 @@ final class OrderBot {
 				press(mc, pick, "the " + pick.getMessage().getString() + " button");
 				return;
 			}
-			if (searchPending && boxes.stream().anyMatch(b -> b.getValue().equalsIgnoreCase(order.name()))) {
-				stop(mc, "the search found no button called " + order.name());
+			if (searches >= 2) {
+				stop(mc, "I searched for " + order.name() + " but couldn't tell which result button is it");
 				return;
 			}
 			if (boxes.isEmpty()) {
@@ -436,6 +438,7 @@ final class OrderBot {
 				return;
 			}
 			searchPending = true;
+			searches++;
 			press(mc, search, "Search");
 			return;
 		}
@@ -665,7 +668,29 @@ final class OrderBot {
 		return b.toString();
 	}
 
-		private static String name(ItemStack s) {
+		/** A component's text without icons (item/sprite "objects" have their own fallback text, like [minecraft:block/rail]). */
+	static String textOnly(Component c) {
+		StringBuilder b = new StringBuilder();
+		appendText(c, b);
+		return b.toString();
+	}
+
+	private static void appendText(Component c, StringBuilder b) {
+		if (!(c.getContents() instanceof net.minecraft.network.chat.contents.ObjectContents)) {
+			c.getContents().visitUnbounded((net.minecraft.network.chat.FormattedText.ContentConsumer<Object>) text -> {
+				b.append(text);
+				return java.util.Optional.empty();
+			});
+		}
+		for (Component sib : c.getSiblings()) appendText(sib, b);
+	}
+
+	/** Only the words, lower case: icons, brackets and symbols removed. */
+	private static String words(String text) {
+		return text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").strip();
+	}
+
+	private static String name(ItemStack s) {
 		return s.getHoverName().getString();
 	}
 
