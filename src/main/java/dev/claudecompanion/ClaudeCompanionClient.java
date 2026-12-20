@@ -58,6 +58,14 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	public static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
 
 	private Config config;
+	private OrderBot orderBot;
+	/** Orders Claude priced, waiting for the player's Y / [Order]. */
+	private List<OrderBot.Order> pendingOrders;
+	private long pendingOrdersUntil;
+	/** Items the player wants to order (item id, amount, price they named or ""), while their buy orders are read. */
+	private List<String[]> orderRequest;
+	/** True while Claude answers an order check: only ORDER_PLACE tags count then. */
+	private boolean orderFollowUp;
 	private Path workDir;
 	private ClaudeBridge bridge;
 	private Voice voice;
@@ -103,13 +111,14 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	private long lastDeathTip;
 
 	/** Tags Claude can put in a reply; the mod acts on them and hides them. */
-	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS|WAYPOINT_ADD|WAYPOINT_EDIT|WAYPOINT_DELETE|COMMAND|PRICE|SCHEMATIC_LOAD|SCHEMATIC_MOVE|SCHEMATIC_ROTATE|SCHEMATIC_LAYER|SCHEMATIC_UNLOAD)\\s*(?::\\s*(.*?))?\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+	private static final Pattern TAG = Pattern.compile("\\[\\[\\s*(REMEMBER|FORGET|AH|ORDERS|WAYPOINT_ADD|WAYPOINT_EDIT|WAYPOINT_DELETE|COMMAND|PRICE|ORDER_PLACE|ORDER|SCHEMATIC_LOAD|SCHEMATIC_MOVE|SCHEMATIC_ROTATE|SCHEMATIC_LAYER|SCHEMATIC_UNLOAD)\\s*(?::\\s*(.*?))?\\s*\\]\\]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 	private static final String RULES = """
 			[How to reply]
 			Plain text, 1 to 3 short sentences: it's shown in chat and read aloud. You may add these tags; the mod acts on them and hides them:
 			[[REMEMBER: note]] adds a line to your notebook. Save useful prices you see (item, price, where: auction house, orders, chat), trades the player makes, and anything they ask you to remember. Keep notes short, don't write the date (it's added for you) and don't repeat notes already in the notebook.
 			[[FORGET: words]] deletes notebook lines containing those words, when something is outdated or the player asks.
 			[[AH: item]] opens the auction house searched for an item. [[ORDERS: item]] opens buy orders for an item. Use one of these only when the player asks to open, check or search the auction house, orders or prices of an item. At most one per reply, with a short plain item name like "diamond sword".
+			[[ORDER: item id, amount]] places a buy order in /orders, for at most 2 items: [[ORDER: diamond, 64; iron_ingot, 128]] (Minecraft item ids). Add a third value if the player named a price per item: [[ORDER: diamond, 64, 150]]. The mod first reads the current buy orders and asks you again to pick the price; the player confirms before anything is ordered. Use it only when the player asks you to order or buy-order something. In that reply just say you're checking current order prices first: nothing is ordered yet.
 			[[PRICE: item]] or [[PRICE: item, item, item]] checks prices of up to 3 items: the mod stops the player, opens the auction house and the buy orders for each item in turn, reads them and asks you again with everything, so you can give real prices. Use it when the player asks what something is worth, sells for or costs, unless they're already looking at the auction house for it. Don't also use [[AH:]] in that reply; just say you're checking.
 			[[WAYPOINT_ADD: name | x y z | color]] saves a waypoint that highlights that block. One waypoint can also cover several blocks: "x y z to x y z" highlights a whole area (corner to corner, each side at most 64 blocks), and "x y z; x y z; x y z" highlights a few separate blocks (up to 33), e.g. a farm, a base outline or a group of spawners. For "here" or "this spot" use the block under the player (their y minus 1); for "this block", "that spawner" and so on use the block they're looking at. Color is optional: red, orange, yellow, green, aqua, blue, purple, pink, white.
 			[[WAYPOINT_EDIT: name | new name | x y z | color]] changes a waypoint; write - for parts that stay the same.
@@ -170,6 +179,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		memory = new Memory(workDir);
 		waypoints = new Waypoints(workDir, config);
 		schematics = new Schematics(workDir, FabricLoader.getInstance().getGameDir());
+		orderBot = new OrderBot(() -> config.ordersCommand, c -> chat(Minecraft.getInstance(), c), workDir.resolve("order-log.txt"));
 		// Waypoint highlights are drawn with the game's own in-world drawing ("gizmos"), every frame.
 		LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> {
 			try (var collecting = ctx.levelRenderer().collectPerFrameRenderThreadGizmos()) {
@@ -237,6 +247,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			priceJobs.clear();
 			pendingOpenCommand = null;
 			followUp = false;
+			cancelOrders(Minecraft.getInstance());
 			companion.setThinking(false);
 		}).withMaterials(back -> new MaterialsScreen(back, schematics));
 	}
@@ -309,11 +320,12 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					return 1;
 				}))
 				.then(ClientCommands.literal("yes").executes(c -> {
-					runPendingCommand(Minecraft.getInstance());
+					confirm(Minecraft.getInstance());
 					return 1;
 				}))
 				.then(ClientCommands.literal("no").executes(c -> {
 					pendingCommand = null;
+					pendingOrders = null;
 					c.getSource().sendFeedback(say("Cancelled."));
 					return 1;
 				}))
@@ -407,6 +419,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					pendingOpenCommand = null;
 					pricePages.clear();
 					followUp = false;
+					cancelOrders(Minecraft.getInstance());
 					companion.setThinking(false);
 					c.getSource().sendFeedback(say("Stopped."));
 					return 1;
@@ -455,9 +468,11 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		}
 
 		while (confirmKey.consumeClick()) {
-			if (pendingCommand != null) runPendingCommand(mc);
+			confirm(mc);
 		}
 		if (pendingCommand != null && System.currentTimeMillis() > pendingCommandUntil) pendingCommand = null;
+		if (pendingOrders != null && System.currentTimeMillis() > pendingOrdersUntil) pendingOrders = null;
+		orderBot.tick(mc);
 		while (companionKey.consumeClick()) {
 			config.showCompanion = !config.showCompanion;
 			config.save();
@@ -483,7 +498,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		}
 
 		if (priceItem != null) tickPriceCheck(mc);
-		if (pendingOpenCommand != null && stopPlayer(mc, ++pendingOpenTicks)) {
+		if (pendingOpenCommand != null && pendingOpenTicks == 0 && mc.gui.screen() == null) {
+			mc.gui.setScreen(new HoldScreen("Stopping you to open the menu...", () -> pendingOpenCommand = null));
+		}
+		if (pendingOpenCommand != null && !orderBot.busy() && stopPlayer(mc, ++pendingOpenTicks)) {
 			String cmd = pendingOpenCommand, item = pendingOpenItem;
 			pendingOpenCommand = null;
 			openMarket(mc, cmd, item);
@@ -521,7 +539,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	 * Stops you so a menu can open: lets go of the movement keys and waits until you've (nearly) stopped,
 	 * at most about half a second. Returns true when it's time to open.
 	 */
-	private static boolean stopPlayer(Minecraft mc, int ticksWaited) {
+	static boolean stopPlayer(Minecraft mc, int ticksWaited) {
 		if (mc.player == null) return true;
 		KeyMapping.releaseAll();
 		mc.player.setSprinting(false);
@@ -532,6 +550,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	/** Starts checking up to three items: auction house and buy orders for each. */
 	private void startPriceCheck(Minecraft mc, List<String> items) {
+		startPriceCheck(mc, items, false);
+	}
+
+	private void startPriceCheck(Minecraft mc, List<String> items, boolean ordersOnly) {
 		priceJobs.clear();
 		priceResults.clear();
 		priceItems.clear();
@@ -539,7 +561,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			String item = raw.replaceAll("[^A-Za-z0-9 _'\\-]", "").replaceAll("\\s+", " ").strip();
 			if (item.isEmpty() || item.length() > 40 || priceItems.contains(item) || priceItems.size() >= MAX_PRICE_ITEMS) continue;
 			priceItems.add(item);
-			priceJobs.add(new PriceJob(item, false));
+			if (!ordersOnly) priceJobs.add(new PriceJob(item, false));
 			if (!config.ordersCommand.isBlank()) priceJobs.add(new PriceJob(item, true));
 		}
 		if (priceJobs.isEmpty()) return;
@@ -571,6 +593,11 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	private void tickPriceCheck(Minecraft mc) {
 		if (pricePhase == 0) {
+			if (pricePhaseTicks == 0 && mc.gui.screen() == null) {
+				mc.gui.setScreen(new HoldScreen("Stopping you to check prices...", () -> {
+					if (priceItem != null) cancelPriceCheck(Minecraft.getInstance(), "Price check cancelled.");
+				}));
+			}
 			if (!stopPlayer(mc, ++pricePhaseTicks)) return;
 			if (!openMarket(mc, priceJob.orders() ? config.ordersCommand : config.ahCommand, priceJob.item())) {
 				endPriceJob(mc, "(couldn't open)");
@@ -683,11 +710,13 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		priceJobs.clear();
 		pricePages.clear();
 		priceResults.clear();
+		orderRequest = null;
 	}
 
 	/** Closes the auction house the price check opened, if it's still open. */
 	private static void closeMenu(Minecraft mc) {
 		if (mc.player != null && mc.gui.screen() instanceof AbstractContainerScreen<?>) mc.player.closeContainer();
+		if (mc.gui.screen() instanceof HoldScreen) mc.gui.setScreen(null);
 	}
 
 	private void finishPriceCheck(Minecraft mc) {
@@ -701,6 +730,25 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		pricePages.clear();
 		if (results.isEmpty() || bridge.isBusy()) {
 			companion.setThinking(false);
+			orderRequest = null;
+			return;
+		}
+		if (orderRequest != null) {
+			StringBuilder q = new StringBuilder("(Order check, not typed by the player.) The player wants to place buy orders in /orders for: ");
+			for (String[] o : orderRequest) {
+				q.append(o[0]).append(" x").append(o[1]);
+				if (!o[2].isBlank()) q.append(" (the player said ").append(o[2]).append(" each)");
+				q.append("; ");
+			}
+			q.append("Below are the buy orders other people have now for each item. Only count orders that really are that item, and work out the price for ONE item. "
+					+ "Pick the price per item for each new order: just above the best current order so it fills first, as a round number; if the player named a price, use theirs. "
+					+ "Reply with 1 or 2 short sentences giving the best current order, your price and the total cost, and one [[ORDER_PLACE: item id, amount, price per item]] tag per item, "
+					+ "for example [[ORDER_PLACE: diamond, 64, 150]]. Plain numbers, no $ or K. The player confirms before anything is ordered. No other tags.\n\n");
+			for (String r : results) q.append(r).append('\n');
+			orderRequest = null;
+			followUp = true;
+			orderFollowUp = true;
+			send(mc, q.toString(), false);
 			return;
 		}
 		String list = String.join(", ", items);
@@ -942,8 +990,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			companion.setThinking(false);
 			mc.gui.hud.setOverlayMessage(Component.empty(), false);
 			boolean noActions = deathTip || followUp;
+			boolean placing = orderFollowUp && !deathTip;
 			followUp = false;
-			String reply = handleTags(mc, raw, !noActions);
+			orderFollowUp = false;
+			String reply = handleTags(mc, raw, !noActions, placing);
 			synchronized (history) {
 				String asked = deathTip ? "(I died)" : question.startsWith("(Price check") ? "(price check)" : clip(question, 300);
 				history.addLast("Player: " + asked + "\nYou: " + clip(reply, 400));
@@ -957,8 +1007,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 	}
 
 	/** Acts on Claude's tags and returns the reply without them. */
-	private String handleTags(Minecraft mc, String reply, boolean allowCommands) {
+	private String handleTags(Minecraft mc, String reply, boolean allowCommands, boolean allowOrders) {
 		Matcher m = TAG.matcher(reply);
+		List<String[]> orderAsks = new ArrayList<>();
+		List<OrderBot.Order> placeOrders = new ArrayList<>();
 		boolean opened = false;
 		List<String> priceRequests = new ArrayList<>();
 		int remembered = 0;
@@ -989,13 +1041,47 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					}
 				}
 				case "WAYPOINT_ADD", "WAYPOINT_EDIT", "WAYPOINT_DELETE" -> chat(mc, say(waypointTag(mc, kind, value)));
+				case "ORDER" -> {
+					if (allowCommands && config.menuCommands) {
+						for (String one : value.split("\\s*;\\s*")) {
+							String[] f = one.split("\\s*,\\s*");
+							if (f.length < 2 || f[0].isBlank() || orderAsks.size() >= 2) continue;
+							long n = (long) parseMoney(f[1]);
+							if (n < 1 || n > 1_000_000) continue;
+							orderAsks.add(new String[] {f[0].strip(), Long.toString(n), f.length > 2 ? f[2].strip() : ""});
+						}
+					}
+				}
+				case "ORDER_PLACE" -> {
+					if (allowOrders && placeOrders.size() < 2) {
+						String[] f = value.split("\\s*,\\s*");
+						if (f.length >= 3) {
+							long n = (long) parseMoney(f[1]);
+							double each = parseMoney(f[2]);
+							if (n >= 1 && n <= 1_000_000 && each > 0) placeOrders.add(new OrderBot.Order(f[0].strip(), itemName(f[0]), (int) n, each));
+						}
+					}
+				}
 				case "COMMAND" -> {
 					if (allowCommands && config.suggestCommands) offerCommand(mc, value);
 				}
 				default -> { }
 			}
 		}
-		if (!priceRequests.isEmpty() && priceItem == null) {
+		if (!placeOrders.isEmpty()) offerOrders(mc, placeOrders);
+		if (!orderAsks.isEmpty() && priceItem == null && !orderBot.busy()) {
+			if (config.ordersCommand.isBlank()) {
+				chat(mc, error("Set an orders command in Claude settings first."));
+			} else {
+				pendingOpenCommand = null;
+				orderRequest = orderAsks;
+				List<String> ids = new ArrayList<>();
+				for (String[] o : orderAsks) ids.add(o[0].replace('_', ' '));
+				startPriceCheck(mc, ids, true);
+				priceRequests.clear();
+			}
+		}
+		if (!priceRequests.isEmpty() && priceItem == null && !orderBot.busy()) {
 			pendingOpenCommand = null; // a price check opens its own menus
 			startPriceCheck(mc, priceRequests);
 		}
@@ -1024,6 +1110,75 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		chat(mc, say("Run ").append(Component.literal("/" + cmd).withStyle(ChatFormatting.YELLOW))
 				.append(Component.literal("? Press " + key + " or ").withStyle(ChatFormatting.GRAY))
 				.append(run).append(Component.literal(" ")).append(cancel));
+	}
+
+	/** Shows the orders Claude priced with the total; nothing is ordered until you press Y or click [Order]. */
+	private void offerOrders(Minecraft mc, List<OrderBot.Order> orders) {
+		pendingOrders = orders;
+		pendingOrdersUntil = System.currentTimeMillis() + 60_000;
+		double total = 0;
+		List<String> parts = new ArrayList<>();
+		for (OrderBot.Order o : orders) {
+			parts.add(o.amount() + " " + o.name() + " at " + OrderBot.money(o.price()) + " each (" + OrderBot.money(o.total()) + ")");
+			total += o.total();
+		}
+		String key = confirmKey.getTranslatedKeyMessage().getString();
+		MutableComponent go = Component.literal("[Order]").withStyle(s -> s.withColor(ChatFormatting.GREEN).withBold(true)
+				.withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/claude yes")));
+		MutableComponent cancel = Component.literal("[Cancel]").withStyle(s -> s.withColor(ChatFormatting.RED)
+				.withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/claude no")));
+		chat(mc, say("Place buy order" + (orders.size() > 1 ? "s" : "") + ": " + String.join("; ", parts) + ". Total ")
+				.append(Component.literal(OrderBot.money(total)).withStyle(ChatFormatting.YELLOW))
+				.append(Component.literal(". Press " + key + " or ").withStyle(ChatFormatting.GRAY))
+				.append(go).append(Component.literal(" ")).append(cancel));
+	}
+
+	/** Y / [Run] / [Order]: the orders waiting for you, else the suggested command. */
+	private void confirm(Minecraft mc) {
+		if (pendingOrders != null) {
+			List<OrderBot.Order> orders = pendingOrders;
+			pendingOrders = null;
+			if (orderBot.busy() || priceItem != null) {
+				chat(mc, error("I'm still busy with the last order or price check. Ask again in a moment."));
+				return;
+			}
+			pendingOpenCommand = null;
+			orderBot.start(mc, orders);
+		} else if (pendingCommand != null) {
+			runPendingCommand(mc);
+		}
+	}
+
+	private void cancelOrders(Minecraft mc) {
+		pendingOrders = null;
+		orderRequest = null;
+		orderFollowUp = false;
+		orderBot.cancel(mc, null);
+	}
+
+	/** "150", "1.5k", "$2,000", "64" -> the number, or -1. */
+	static double parseMoney(String text) {
+		Matcher m = Pattern.compile("(\\d[\\d,]*(?:\\.\\d+)?)\\s*([kKmMbB])?").matcher(text == null ? "" : text);
+		if (!m.find()) return -1;
+		double v = Double.parseDouble(m.group(1).replace(",", ""));
+		String suffix = m.group(2) == null ? "" : m.group(2).toLowerCase(Locale.ROOT);
+		return v * switch (suffix) { case "k" -> 1e3; case "m" -> 1e6; case "b" -> 1e9; default -> 1; };
+	}
+
+	/** The item's English name from its id ("iron_ingot" -> "Iron Ingot"). */
+	private static String itemName(String id) {
+		String clean = id.toLowerCase(Locale.ROOT).strip().replace(' ', '_');
+		Identifier key = Identifier.tryParse(clean.contains(":") ? clean : "minecraft:" + clean);
+		if (key != null) {
+			var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getOptional(key);
+			if (item.isPresent() && item.get() != net.minecraft.world.item.Items.AIR) return new net.minecraft.world.item.ItemStack(item.get()).getHoverName().getString();
+		}
+		StringBuilder b = new StringBuilder();
+		for (String w : clean.replace(':', ' ').replace('_', ' ').split(" ")) {
+			if (w.isEmpty() || w.equals("minecraft")) continue;
+			b.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1)).append(' ');
+		}
+		return b.toString().strip();
 	}
 
 	private void runPendingCommand(Minecraft mc) {
@@ -1170,6 +1325,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 
 	private static void chat(Minecraft mc, Component c) {
 		if (mc.gui != null) mc.gui.hud.getChat().addClientSystemMessage(c);
+	}
+
+	static MutableComponent sayLine(String text) {
+		return say(text);
 	}
 
 	private static MutableComponent say(String text) {

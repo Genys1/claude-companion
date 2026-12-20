@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.15.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.15.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.16.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.16.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.15.0.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.16.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -98,6 +98,18 @@ Each time you ask, Claude gets:
 - A screenshot, only when you ask it to look
 
 Claude can also **suggest a command**, like "take me home" → `/home base`. It shows the command in chat, and it **only runs if you press Y or click [Run]**. It never runs one by itself. The suggestion expires after 30 seconds. You can turn this off in settings ("Commands").
+
+## Buy orders
+
+Ask Claude to order something, like "order me 64 diamonds" or "make orders for 2 stacks of iron and a stack of oak logs" (at most 2 items at a time).
+
+1. Claude stops you, opens `/orders` and reads what people are paying now.
+2. It picks a price just above the best order (or uses yours if you said one) and shows it in chat with the total: **press Y or click [Order]** to go ahead, or [Cancel]. Nothing is ordered before that.
+3. The mod stops you, opens `/orders`, clicks the chest, clicks an empty slot, picks the item, types the amount and the price, and presses confirm. **It only confirms if the screen shows the same amount and price you agreed to.**
+
+If it meets a screen it doesn't understand it stops and leaves the menu open, so you can finish it yourself or press Esc. Every screen it saw is written to `claude-companion\order-log.txt`: send that file if it gets stuck, so it can be fixed for DonutSMP's exact menus.
+
+Whenever the mod opens the AH or orders for you, it first shows a short "Stopping you..." screen, so you stop even if you're holding W.
 
 ## Schematics
 
