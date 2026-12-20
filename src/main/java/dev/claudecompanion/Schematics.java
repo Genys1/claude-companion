@@ -350,7 +350,10 @@ public final class Schematics {
 		for (Map.Entry<BlockPos, BlockState> e : blocks.entrySet()) {
 			BlockPos rel = e.getKey();
 			at.set(origin.getX() + rel.getX(), origin.getY() + rel.getY(), origin.getZ() + rel.getZ());
-			if (!mc.level.isLoaded(at)) continue;
+			if (!mc.level.isLoaded(at)) {
+				needed.merge(e.getValue().getBlock(), 1, Integer::sum); // too far away to see: count it as still to place
+				continue;
+			}
 			BlockState want = e.getValue();
 			BlockState have = mc.level.getBlockState(at);
 			int kind;
@@ -454,6 +457,53 @@ public final class Schematics {
 		return b.toString();
 	}
 
+	/** One line of the materials screen. */
+	public record MaterialRow(Block block, int total, int left, int have) {
+		public int missing() {
+			return Math.max(0, left - have);
+		}
+	}
+
+	public String name() {
+		return name;
+	}
+
+	/** Blocks placed correctly, and blocks in the schematic (only loaded chunks are checked). */
+	public int[] progress() {
+		Status s = status;
+		return new int[] {s.correct(), s.total()};
+	}
+
+	/** Item counts in the player's inventory. */
+	public static Map<Item, Integer> inventoryCounts(Minecraft mc) {
+		Map<Item, Integer> have = new HashMap<>();
+		if (mc.player != null) {
+			Inventory inv = mc.player.getInventory();
+			for (int i = 0; i < inv.getContainerSize(); i++) {
+				ItemStack st = inv.getItem(i);
+				if (!st.isEmpty()) have.merge(st.getItem(), st.getCount(), Integer::sum);
+			}
+		}
+		return have;
+	}
+
+	/** Every kind of block in the schematic: how many in total, how many still to place, how many you carry. */
+	public synchronized List<MaterialRow> materialRows(Minecraft mc) {
+		if (!isLoaded()) return List.of();
+		Map<Block, Integer> total = new HashMap<>();
+		for (BlockState st : blocks.values()) total.merge(st.getBlock(), 1, Integer::sum);
+		Map<Block, Integer> left = status.needed();
+		Map<Item, Integer> have = inventoryCounts(mc);
+		List<MaterialRow> rows = new ArrayList<>();
+		for (Map.Entry<Block, Integer> e : total.entrySet()) {
+			Item item = e.getKey().asItem();
+			rows.add(new MaterialRow(e.getKey(), e.getValue(), left.getOrDefault(e.getKey(), 0), item == Items.AIR ? 0 : have.getOrDefault(item, 0)));
+		}
+		rows.sort(Comparator.comparingInt(MaterialRow::missing).reversed().thenComparing(Comparator.comparingInt(MaterialRow::left).reversed())
+				.thenComparing(Comparator.comparingInt(MaterialRow::total).reversed()));
+		return rows;
+	}
+
 	/** Progress and the blocks still needed, compared with the player's inventory. */
 	public synchronized String materials(Minecraft mc) {
 		if (!isLoaded()) return "No schematic is loaded.";
@@ -462,7 +512,7 @@ public final class Schematics {
 		b.append("Progress: ").append(s.correct()).append(" of ").append(s.total()).append(" blocks placed");
 		if (s.wrong() > 0) b.append(", ").append(s.wrong()).append(" wrong blocks");
 		if (s.rotated() > 0) b.append(", ").append(s.rotated()).append(" facing the wrong way");
-		b.append(" (only counts loaded chunks)\n");
+		b.append(" (blocks too far away count as not placed yet)\n");
 		if (s.lowestLayer() != null) b.append("Lowest unfinished layer: y=").append(s.lowestLayer()).append(" (").append(s.lowestLayerLeft()).append(" blocks left)\n");
 		if (s.needed().isEmpty()) return b.append("Nothing left to place.\n").toString();
 		Map<Item, Integer> have = new HashMap<>();

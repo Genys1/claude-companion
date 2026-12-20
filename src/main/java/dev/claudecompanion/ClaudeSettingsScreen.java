@@ -24,6 +24,14 @@ public final class ClaudeSettingsScreen extends Screen {
 	private final Runnable onStop;
 	private final Memory memory;
 
+	private java.util.function.Function<Screen, Screen> materials;
+
+	/** Adds the "Farm materials" button, which opens this screen. */
+	public ClaudeSettingsScreen withMaterials(java.util.function.Function<Screen, Screen> materials) {
+		this.materials = materials;
+		return this;
+	}
+
 	public ClaudeSettingsScreen(Screen parent, Config config, Voice voice, Memory memory, Runnable onStop) {
 		super(Component.literal("Claude settings"));
 		this.parent = parent;
@@ -174,8 +182,17 @@ public final class ClaudeSettingsScreen extends Screen {
 					config.suggestCommands = v;
 					config.save();
 				})).setTooltip(Tooltip.create(Component.literal("Claude can suggest server commands (like /home or /sell). Each one only runs after you press Y or click Run.")));
-		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
-				.bounds(width / 2 - 100, y + row * 9 + 4, 200, 20).build());
+		if (materials != null) {
+			addRenderableWidget(Button.builder(Component.literal("Farm materials"), b -> minecraft.gui.setScreen(materials.apply(this)))
+					.bounds(left, y + row * 9 + 4, w, 20)
+					.tooltip(Component.literal("Blocks the loaded schematic still needs, and what you're missing."))
+					.build());
+			addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
+					.bounds(right, y + row * 9 + 4, w, 20).build());
+		} else {
+			addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
+					.bounds(width / 2 - 100, y + row * 9 + 4, 200, 20).build());
+		}
 	}
 
 	private void openPersonality() {

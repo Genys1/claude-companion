@@ -237,7 +237,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			pendingOpenCommand = null;
 			followUp = false;
 			companion.setThinking(false);
-		});
+		}).withMaterials(back -> new MaterialsScreen(back, schematics));
 	}
 
 	/**
@@ -340,6 +340,10 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 							c.getSource().sendFeedback(say(waypoints.setVisible(Minecraft.getInstance(), StringArgumentType.getString(c, "name"), true)));
 							return 1;
 						}))))
+				.then(ClientCommands.literal("materials").executes(c -> {
+					openNext = new MaterialsScreen(null, schematics);
+					return 1;
+				}))
 				.then(ClientCommands.literal("debug").executes(c -> {
 					openNext = new PerceptionDebugScreen(() -> debugLines(Minecraft.getInstance()));
 					return 1;
@@ -375,7 +379,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 							return 1;
 						}))
 						.then(ClientCommands.literal("materials").executes(c -> {
-							c.getSource().sendFeedback(say(schematics.materials(Minecraft.getInstance()).strip()));
+							openNext = new MaterialsScreen(null, schematics);
 							return 1;
 						}))
 						.then(ClientCommands.literal("unload").executes(c -> {
