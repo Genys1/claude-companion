@@ -499,7 +499,7 @@ final class OrderBot {
 		press(mc, next, next.getMessage().getString());
 	}
 
-	private static final Pattern NEXT = Pattern.compile("(?i)next|continue|\\bok\\b|submit|\\bset\\b|save|apply");
+	private static final Pattern NEXT = Pattern.compile("(?i)review|next|continue|\\bok\\b|submit|\\bset\\b|save|apply");
 
 	private static void collect(List<? extends net.minecraft.client.gui.components.events.GuiEventListener> list, List<EditBox> boxes,
 			List<net.minecraft.client.gui.components.AbstractButton> buttons) {
@@ -515,7 +515,7 @@ final class OrderBot {
 		List<net.minecraft.client.gui.components.AbstractButton> buttons = new ArrayList<>();
 		collect(dialog.children(), boxes, buttons);
 		for (var b : buttons) {
-			String n = b.getMessage().getString();
+			String n = textOnly(b.getMessage());
 			if (p.matcher(n).find() && !NEVER.matcher(n).find() && !n.equalsIgnoreCase(order.name())) return b;
 		}
 		return null;
@@ -531,7 +531,7 @@ final class OrderBot {
 	private static void textOf(List<? extends net.minecraft.client.gui.components.events.GuiEventListener> list, StringBuilder out) {
 		for (var e : list) {
 			if (e instanceof EditBox box) out.append(box.getMessage().getString()).append(": ").append(box.getValue()).append('\n');
-			else if (e instanceof net.minecraft.client.gui.components.AbstractWidget w) out.append(w.getMessage().getString()).append('\n');
+			else if (e instanceof net.minecraft.client.gui.components.AbstractWidget w) out.append(textOnly(w.getMessage())).append('\n');
 			if (e instanceof net.minecraft.client.gui.components.events.ContainerEventHandler c && !(e instanceof Screen)) textOf(c.children(), out);
 		}
 	}
