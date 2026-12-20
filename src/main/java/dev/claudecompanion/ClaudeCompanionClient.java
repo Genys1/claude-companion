@@ -177,6 +177,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 				schematics.draw(Minecraft.getInstance());
 			}
 		});
+		LevelRenderEvents.COLLECT_SUBMITS.register(ctx -> schematics.submitGhosts(Minecraft.getInstance(), ctx.poseStack(), ctx.submitNodeCollector()));
 		bridge = new ClaudeBridge(config, workDir);
 		voice = new Voice(config, msg -> {
 			Minecraft mc = Minecraft.getInstance();

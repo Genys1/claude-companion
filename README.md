@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.14.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.14.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.15.0.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.15.0.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.14.0.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.15.0.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -106,7 +106,8 @@ Shows a build from a schematic file as a see-through preview in the world, like 
 1. Put `.litematic`, `.schem` (WorldEdit) or `.nbt` (structure block) files in `claude-companion\schematics` (type `/claude schematic folder` to open it). Files in Litematica's `schematics` folder work too.
 2. Stand where the build's corner should go and type `/claude schematic load <name>`, or ask Claude: "load my house schematic here".
 3. Build it:
-   - **Aqua** blocks still need placing, **red** ones are the wrong block, **orange** ones face the wrong way
+   - Blocks still to place show as the **real block, see-through and tinted blue** (stairs look like stairs, glass like glass), so you can tell what goes where at a glance
+   - **Red** boxes are the wrong block, **orange** ones face the wrong way
    - Look at a block and the bar above your hotbar says what goes there ("Place: Oak Stairs (facing north)")
    - Ask Claude "what do I still need?" for the materials left (in stacks, compared with your inventory) and which layer to do next
 

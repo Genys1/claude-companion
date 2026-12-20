@@ -42,7 +42,7 @@ import net.minecraft.world.phys.HitResult;
 
 /**
  * Schematics: load a .litematic, .schem or .nbt file and see it as a see-through preview in the world.
- * Missing blocks are shown in aqua, wrong blocks in red and blocks facing the wrong way in orange.
+ * Missing blocks are shown as the real block, see-through and blue, wrong blocks in red and blocks facing the wrong way in orange.
  * It only shows things: nothing is ever placed for you.
  */
 public final class Schematics {
@@ -427,6 +427,7 @@ public final class Schematics {
 		int top = p.layer == null ? p.y + sizeY : p.layer + 1;
 		Gizmos.cuboid(new AABB(p.x, bottom, p.z, p.x + sizeX, top, p.z + sizeZ), GizmoStyle.strokeAndFill(0xC0FFFFFF, 1.5f, 0x00000000));
 		for (Mark m : marks) {
+			if (m.kind() == 0) continue; // missing blocks are drawn as see-through real blocks in submitGhosts
 			int rgb = switch (m.kind()) {
 				case 1 -> 0xFF4040;
 				case 2 -> 0xFFA020;
@@ -437,6 +438,58 @@ public final class Schematics {
 			Gizmos.cuboid(new AABB(b.getX() + in, b.getY() + in, b.getZ() + in, b.getX() + 1 - in, b.getY() + 1 - in, b.getZ() + 1 - in),
 					GizmoStyle.strokeAndFill(0xE0000000 | rgb, 1.0f, (m.kind() == 0 ? 0x38000000 : 0x60000000) | rgb));
 		}
+	}
+
+	/**
+	 * Missing blocks as the real block (its own model and textures), see-through and tinted blue, like Litematica.
+	 * Called while the game collects what to draw; the quads are written straight from each block's model.
+	 */
+	public void submitGhosts(Minecraft mc, com.mojang.blaze3d.vertex.PoseStack poseStack, net.minecraft.client.renderer.SubmitNodeCollector collector) {
+		if (!isLoaded() || mc.level == null) return;
+		Placement p = placement;
+		Map<BlockPos, BlockState> bl = blocks;
+		List<Mark> list = marks;
+		if (p == null || list.isEmpty()) return;
+		net.minecraft.world.phys.Vec3 cam = mc.gameRenderer.mainCamera().position();
+		var models = mc.getModelManager().getBlockStateModelSet();
+		var renderType = net.minecraft.client.renderer.rendertype.RenderTypes.entityTranslucent(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS);
+		int light = net.minecraft.util.LightCoordsUtil.FULL_BRIGHT;
+		int overlay = net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY;
+		net.minecraft.core.Direction[] sides = {null, net.minecraft.core.Direction.DOWN, net.minecraft.core.Direction.UP, net.minecraft.core.Direction.NORTH,
+				net.minecraft.core.Direction.SOUTH, net.minecraft.core.Direction.WEST, net.minecraft.core.Direction.EAST};
+		collector.submitCustomGeometry(poseStack, renderType, (pose, vc) -> {
+			List<net.minecraft.client.renderer.block.dispatch.BlockStateModelPart> parts = new ArrayList<>();
+			net.minecraft.util.RandomSource random = net.minecraft.util.RandomSource.create();
+			for (Mark m : list) {
+				if (m.kind() != 0) continue;
+				BlockPos at = m.pos();
+				BlockState st = bl.get(new BlockPos(at.getX() - p.x, at.getY() - p.y, at.getZ() - p.z));
+				if (st == null) continue;
+				parts.clear();
+				random.setSeed(42L);
+				models.get(st).collectParts(random, parts);
+				// Shrink each ghost a little around its centre so it never flickers against real blocks next to it.
+				float ox = (float) (at.getX() - cam.x), oy = (float) (at.getY() - cam.y), oz = (float) (at.getZ() - cam.z);
+				for (var part : parts) {
+					for (net.minecraft.core.Direction side : sides) {
+						for (var quad : part.getQuads(side)) {
+							var n = quad.direction().getUnitVec3f();
+							for (int i = 0; i < 4; i++) {
+								var pos = quad.position(i);
+								long uv = quad.packedUV(i);
+								float x = 0.5f + (pos.x() - 0.5f) * 0.98f, y = 0.5f + (pos.y() - 0.5f) * 0.98f, z = 0.5f + (pos.z() - 0.5f) * 0.98f;
+								vc.addVertex(pose, ox + x, oy + y, oz + z)
+										.setColor(120, 170, 255, 150)
+										.setUv(net.minecraft.client.model.geom.builders.UVPair.unpackU(uv), net.minecraft.client.model.geom.builders.UVPair.unpackV(uv))
+										.setOverlay(overlay)
+										.setLight(light)
+										.setNormal(pose, n.x(), n.y(), n.z());
+							}
+						}
+					}
+				}
+			}
+		});
 	}
 
 	// ---------------------------------------------------------------- for Claude and /claude schematic
