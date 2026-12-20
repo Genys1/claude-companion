@@ -90,6 +90,9 @@ public final class Config {
 			c.ordersCommand = p.getProperty("ordersCommand", c.ordersCommand).trim();
 			c.whisperModel = p.getProperty("whisperModel", c.whisperModel).trim();
 			if (integer(p, "settingsVersion", 1) < 3) c.ahPages = 3; // 0.13.x saved 4
+			// Windows' built-in voice and recognizer were removed (they needed PowerShell): use Piper and Whisper.
+			if (c.voiceName == null || c.voiceName.isBlank() || c.voiceName.startsWith(Voice.WINDOWS_PREFIX)) c.voiceName = Voice.DEFAULT_VOICE;
+			if (!c.speechEngine.equals("whisper")) c.speechEngine = "whisper";
 			if (integer(p, "settingsVersion", 1) < 2) {
 				// Before 0.3.0 there were only Windows voices: move to the natural voice.
 				if (c.voiceName.isBlank()) c.voiceName = Voice.DEFAULT_VOICE;

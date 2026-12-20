@@ -9,13 +9,13 @@ A client-side mod that puts Claude in your game:
 
 It uses **Claude Code on your PC with your Claude subscription**, so no API key is needed.
 
-**Download the mod:** [claude-companion-0.16.3.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.16.3.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
+**Download the mod:** [claude-companion-0.16.4.jar](https://github.com/Genys1/claude-companion/raw/main/download/claude-companion-0.16.4.jar) (on the GitHub page, click the jar in the `download` folder, then the download button).
 
 ## Install (Windows)
 
 1. **Fabric:** download the installer from https://fabricmc.net/use/installer/ and install it for Minecraft **26.4**.
 2. **Fabric API:** download the 26.4 version from https://modrinth.com/mod/fabric-api and put it in `%appdata%\.minecraft\mods`.
-3. **This mod:** download `claude-companion-0.16.3.jar` (link above) and put it in the same `mods` folder.
+3. **This mod:** download `claude-companion-0.16.4.jar` (link above) and put it in the same `mods` folder.
 4. **Claude Code:** open PowerShell and run:
    ```
    irm https://claude.ai/install.ps1 | iex
@@ -138,8 +138,8 @@ The loaded schematic is saved per server, so it's still there next time you join
 ## Voice
 
 - The first time Claude speaks, the mod downloads the voice program and the voice you picked (about 80 MB). The first time you hold **B**, it downloads Whisper and its speech model (about 150 MB, or 490 MB for "Accurate"). Progress shows above your hotbar. After that it's instant and works offline.
-- Until a download finishes, Claude uses the Windows voice.
-- Pick a voice in the settings menu: six natural voices (US and UK), or any Windows voice. Use **Test voice** to hear it.
+- Until a download finishes, replies are only written in chat.
+- Pick a voice in the settings menu: six natural voices (US and UK). Use **Test voice** to hear it.
 - **Hearing: Whisper / Windows** switches between Whisper (hold B) and the older Windows recognizer (press B, say one sentence). **Whisper: Fast / Accurate** picks the speech model.
 - If the microphone doesn't work: Windows Settings → Privacy & security → Microphone → turn on "Let desktop apps access your microphone".
 - If Whisper says a DLL is missing, install the "Microsoft Visual C++ Redistributable (x64)" from Microsoft.

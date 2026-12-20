@@ -137,7 +137,7 @@ public final class ClaudeSettingsScreen extends Screen {
 		}).bounds(right, y + row * 4, w, 20).build());
 
 		addRenderableWidget(CycleButton.<String>builder(v -> Component.literal(v.equals("windows") ? "Windows (old)" : "Whisper"), config.speechEngine.equalsIgnoreCase("windows") ? "windows" : "whisper")
-				.withValues("whisper", "windows")
+				.withValues("whisper")
 				.create(left, y + row * 5, w, 20, Component.literal("Hearing"), (b, v) -> {
 					config.speechEngine = v;
 					config.save();
