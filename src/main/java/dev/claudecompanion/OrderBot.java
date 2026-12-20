@@ -351,26 +351,30 @@ final class OrderBot {
 
 	/** The amount, and the price each or the total, must appear in this text. Null when they do. */
 	private String checkText(String text) {
-		List<Double> numbers = new ArrayList<>();
+		// Each number with how far off its display may be: "2.2K" can mean 2,150 to 2,250.
+		List<double[]> numbers = new ArrayList<>();
 		Matcher m = NUMBER.matcher(text);
 		while (m.find()) {
 			try {
-				double v = Double.parseDouble(m.group(1).replace(",", ""));
+				String digits = m.group(1).replace(",", "");
+				double v = Double.parseDouble(digits);
 				String suffix = m.group(2) == null ? "" : m.group(2).toLowerCase(Locale.ROOT);
-				v *= switch (suffix) { case "k" -> 1e3; case "m" -> 1e6; case "b" -> 1e9; default -> 1; };
-				numbers.add(v);
+				double mult = switch (suffix) { case "k" -> 1e3; case "m" -> 1e6; case "b" -> 1e9; default -> 1; };
+				int decimals = digits.contains(".") ? digits.length() - digits.indexOf('.') - 1 : 0;
+				double tolerance = mult == 1 ? 0.005 : 0.5 * Math.pow(10, -decimals) * mult;
+				numbers.add(new double[] {v * mult, tolerance});
 			} catch (NumberFormatException ignored) {
 			}
 		}
-		boolean hasAmount = numbers.stream().anyMatch(v -> Math.abs(v - order.amount()) < 0.5);
-		boolean hasPrice = numbers.stream().anyMatch(v -> near(v, order.price()) || near(v, order.total()));
+		boolean hasAmount = numbers.stream().anyMatch(n -> Math.abs(n[0] - order.amount()) <= Math.max(0.5, n[1]));
+		boolean hasPrice = numbers.stream().anyMatch(n -> near(n, order.price()) || near(n, order.total()));
 		if (!hasAmount) return "the screen doesn't show the amount " + order.amount();
 		if (!hasPrice) return "the screen doesn't show the price " + money(order.price()) + " each (" + money(order.total()) + " total)";
 		return null;
 	}
 
-	private static boolean near(double a, double b) {
-		return b > 0 && Math.abs(a - b) <= Math.max(0.01, b * 0.01);
+	private static boolean near(double[] shown, double want) {
+		return want > 0 && Math.abs(shown[0] - want) <= Math.max(shown[1], Math.max(0.01, want * 0.01));
 	}
 
 	private Slot button(List<Slot> own, Pattern p) {

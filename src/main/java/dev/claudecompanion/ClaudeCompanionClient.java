@@ -1129,7 +1129,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 				.withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/claude no")));
 		chat(mc, say("Place buy order" + (orders.size() > 1 ? "s" : "") + ": " + String.join("; ", parts) + ". Total ")
 				.append(Component.literal(OrderBot.money(total)).withStyle(ChatFormatting.YELLOW))
-				.append(Component.literal(". Press " + key + " or ").withStyle(ChatFormatting.GRAY))
+				.append(Component.literal(" (plus the server's order tax). Press " + key + " or ").withStyle(ChatFormatting.GRAY))
 				.append(go).append(Component.literal(" ")).append(cancel));
 	}
 
