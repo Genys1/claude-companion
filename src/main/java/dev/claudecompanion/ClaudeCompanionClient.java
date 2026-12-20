@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.concurrent.CompletableFuture;
@@ -769,13 +770,58 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		}
 		chat(mc, Component.literal("[You → Claude] ").withStyle(ChatFormatting.DARK_AQUA)
 				.append(Component.literal(question).withStyle(ChatFormatting.GRAY)));
+		long t0 = System.nanoTime();
 		voice.stopSpeaking();
+		long stopMs = (System.nanoTime() - t0) / 1_000_000;
+		if (stopMs > 100) LOG.warn("Stopping the voice took {} ms", stopMs);
 		companion.setThinking(true);
 		pendingQuestion = question;
 		pendingTicks = 3;
 	}
 
+	/** How long each part of building the last question took on the game thread, for /claude debug. */
+	private volatile String lastTimings = "(no question yet)";
+
+	/** Measures parts of the work done on the game thread. */
+	private static final class Laps {
+		private final long start = System.nanoTime();
+		private long last = start;
+		private final Map<String, Long> parts = new java.util.LinkedHashMap<>();
+
+		void lap(String name) {
+			long now = System.nanoTime();
+			parts.merge(name, (now - last) / 1_000_000, Long::sum);
+			last = now;
+		}
+
+		long totalMs() {
+			return (System.nanoTime() - start) / 1_000_000;
+		}
+
+		String describe() {
+			StringBuilder b = new StringBuilder();
+			parts.entrySet().stream().sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+					.forEach(e -> b.append(b.length() > 0 ? ", " : "").append(e.getKey()).append(' ').append(e.getValue()).append(" ms"));
+			return b.toString();
+		}
+	}
+
 	private void send(Minecraft mc, String question, boolean deathTip) {
+		Laps laps = new Laps();
+		try {
+			buildAndSend(mc, question, deathTip, laps);
+		} finally {
+			long total = laps.totalMs();
+			lastTimings = total + " ms on the game thread: " + laps.describe();
+			if (total > 150) {
+				LOG.warn("Building the question took {}", lastTimings);
+				chat(mc, Component.literal("[Claude debug] Building your question froze the game for " + total + " ms (" + laps.describe() + "). Tell Claude Code which part is slow.")
+						.withStyle(ChatFormatting.DARK_GRAY));
+			}
+		}
+	}
+
+	private void buildAndSend(Minecraft mc, String question, boolean deathTip, Laps laps) {
 		if (!deathTip) mc.gui.hud.setOverlayMessage(say("Claude is thinking..."), false);
 		StringBuilder prompt = new StringBuilder(RULES);
 		if (config.webAccess) {
@@ -785,28 +831,38 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					.append("DonutSMP wiki pages, commands, updates. Only look things up when it helps; say in a few words where the information came from ")
 					.append("(for example \"the DonutSMP wiki says\"), no links or source lists, and keep the reply short.\n\n");
 		}
+		laps.lap("rules");
 		String notes = memory.read();
 		prompt.append("[Your notebook]\n").append(notes.isEmpty() ? "(empty)" : notes).append("\n\n");
+		laps.lap("notebook");
 		if (deathTip && deathSnapshot != null) {
 			prompt.append("[Game info at the moment of death]\n").append(deathSnapshot).append('\n');
 			prompt.append("[What happened just before, oldest first]\n").append(perception.describeEvents(15)).append('\n');
 		} else {
 			prompt.append("[Game info]\n").append(GameContext.describe(mc)).append('\n');
+			laps.lap("game info");
 			prompt.append("[Waypoints on this server]\n").append(waypoints.describe(mc)).append('\n');
+			laps.lap("waypoints");
 			prompt.append("[Recent events, oldest first]\n").append(perception.describeEvents(12)).append('\n');
+			laps.lap("events");
 			String tab = ABOUT_PLAYERS.matcher(question).find() ? perception.describeTabList(mc) : null;
 			if (tab != null) prompt.append("[Tab list]\n").append(tab).append('\n');
+			laps.lap("tab list");
 			if (schematics.isLoaded() || ABOUT_BUILDING.matcher(question).find()) prompt.append("[Schematics]\n").append(schematics.describe(mc)).append('\n');
+			laps.lap("schematics");
 			String sidebar = GameContext.describeSidebar(mc);
 			if (sidebar != null) prompt.append("[Scoreboard sidebar]\n").append(sidebar).append('\n');
+			laps.lap("scoreboard");
 			if (GameContext.enderChest() != null && GameContext.describeMenu(mc) == null && ABOUT_STORAGE.matcher(question).find()) {
 				prompt.append("[Ender chest, as last seen]\n").append(GameContext.enderChest()).append('\n');
 			}
 			if (ABOUT_MODS.matcher(question).find()) prompt.append("[Installed mods]\n").append(GameContext.describeMods()).append("\n\n");
 			String commands = config.suggestCommands && ABOUT_COMMANDS.matcher(question).find() ? GameContext.describeCommands(mc) : null;
 			if (commands != null) prompt.append("[Commands this server allows]\n").append(commands).append("\n\n");
+			laps.lap("mods and commands");
 			String menu = followUp ? null : GameContext.describeMenu(mc);
 			if (menu != null) prompt.append("[Open menu: what the player is looking at]\n").append(menu).append('\n');
+			laps.lap("open menu");
 		}
 		if (config.sendRecentChat) {
 			var lines = context.recentChat();
@@ -816,6 +872,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 				prompt.append('\n');
 			}
 		}
+		laps.lap("chat");
 
 		if (config.sendScreenshot && mc.level != null && !deathTip && !followUp && WANTS_SCREENSHOT.matcher(question).find()) {
 			Path file = workDir.resolve("screen.png");
@@ -825,12 +882,14 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 					if (ok) prompt.append("[Screenshot]\nWhat the player sees right now is saved at ./screen.png\n\n");
 					finishPrompt(mc, prompt, question, false);
 				}, Async.POOL));
+				laps.lap("screenshot");
 				return;
 			} catch (Exception e) {
 				LOG.warn("Screenshot failed", e);
 			}
 		}
 		finishPrompt(mc, prompt, question, deathTip);
+		laps.lap("starting Claude");
 	}
 
 	private static boolean save(NativeImage image, Path file) {
@@ -854,6 +913,27 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 		}
 		prompt.append(deathTip ? "[Event]\n" : "[Player says]\n").append(question).append('\n');
 		bridge.ask(prompt.toString(), raw -> mc.execute(() -> {
+			long t0 = System.nanoTime();
+			try {
+				handleReply(mc, raw, question, deathTip);
+			} finally {
+				long ms = (System.nanoTime() - t0) / 1_000_000;
+				lastTimings += "; handling the reply " + ms + " ms";
+				if (ms > 150) {
+					LOG.warn("Handling the reply took {} ms", ms);
+					chat(mc, Component.literal("[Claude debug] Handling the reply froze the game for " + ms + " ms. Tell Claude Code.").withStyle(ChatFormatting.DARK_GRAY));
+				}
+			}
+		}), err -> mc.execute(() -> {
+			followUp = false;
+			companion.setThinking(false);
+			mc.gui.hud.setOverlayMessage(Component.empty(), false);
+			chat(mc, error(err));
+		}));
+	}
+
+	private void handleReply(Minecraft mc, String raw, String question, boolean deathTip) {
+		{
 			companion.setThinking(false);
 			mc.gui.hud.setOverlayMessage(Component.empty(), false);
 			boolean noActions = deathTip || followUp;
@@ -868,12 +948,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			chat(mc, Component.literal(deathTip ? "[Claude tip] " : "[Claude] ").withStyle(ChatFormatting.AQUA)
 					.append(Component.literal(reply).withStyle(ChatFormatting.WHITE)));
 			if (config.voiceReplies) voice.speak(reply);
-		}), err -> mc.execute(() -> {
-			followUp = false;
-			companion.setThinking(false);
-			mc.gui.hud.setOverlayMessage(Component.empty(), false);
-			chat(mc, error(err));
-		}));
+		}
 	}
 
 	/** Acts on Claude's tags and returns the reply without them. */
@@ -967,6 +1042,7 @@ public final class ClaudeCompanionClient implements ClientModInitializer {
 			else for (String l : text.strip().split("\n")) out.add("  " + l);
 			out.add("");
 		};
+		section.accept("Last question (time on the game thread)", lastTimings);
 		section.accept("Game state", GameContext.describe(mc));
 		section.accept("Perception", String.join("\n", perception.stateLines()));
 		section.accept("Recent events, oldest first", perception.describeEvents(60));

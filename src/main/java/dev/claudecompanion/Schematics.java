@@ -111,7 +111,32 @@ public final class Schematics {
 	// ---------------------------------------------------------------- files
 
 	/** Schematic files in claude-companion/schematics and Litematica's schematics folder. */
+	private volatile List<Path> fileCache;
+	private volatile long fileCacheAt;
+	private volatile boolean listing;
+
+	/** The file list, without touching the disk on the game thread: refreshed in the background every 15 seconds. */
 	public List<Path> files() {
+		List<Path> cached = fileCache;
+		if (cached == null) {
+			cached = listFiles();
+			fileCache = cached;
+			fileCacheAt = System.currentTimeMillis();
+		} else if (System.currentTimeMillis() - fileCacheAt > 15_000 && !listing) {
+			listing = true;
+			Async.POOL.execute(() -> {
+				try {
+					fileCache = listFiles();
+					fileCacheAt = System.currentTimeMillis();
+				} finally {
+					listing = false;
+				}
+			});
+		}
+		return cached;
+	}
+
+	private List<Path> listFiles() {
 		List<Path> out = new ArrayList<>();
 		for (Path dir : List.of(ownDir, litematicaDir)) {
 			if (!Files.isDirectory(dir)) continue;

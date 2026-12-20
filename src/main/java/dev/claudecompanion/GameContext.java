@@ -236,8 +236,22 @@ public final class GameContext {
 
 	/** Names of the commands this server lets the player use. */
 	@SuppressWarnings("unchecked")
+	private static String commandsCache;
+	private static Object commandsCacheBox;
+	private static long commandsCacheAt;
+
 	public static String describeCommands(Minecraft mc) {
 		if (mc.getConnection() == null) return null;
+		Object box = mc.getConnection().commandSuggestions();
+		if (box == commandsCacheBox && System.currentTimeMillis() - commandsCacheAt < 60_000) return commandsCache;
+		commandsCache = readCommands(mc);
+		commandsCacheBox = box;
+		commandsCacheAt = System.currentTimeMillis();
+		return commandsCache;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static String readCommands(Minecraft mc) {
 		try {
 			Object box = mc.getConnection().commandSuggestions();
 			java.lang.reflect.Field f = net.minecraft.commands.CommandBox.class.getDeclaredField("dispatcher");
